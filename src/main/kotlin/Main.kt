@@ -1,5 +1,8 @@
 package dev.star122o
 
+import dev.star122o.config.ConfigManager
+
 fun main() {
-    println("Hello, World!")
+    val configManager = ConfigManager.load()
+    val config = configManager.config.value
 }
