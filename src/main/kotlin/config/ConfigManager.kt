@@ -1,4 +1,4 @@
-package dev.star122o.config
+package config
 
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -11,7 +11,7 @@ import java.nio.file.StandardOpenOption
 
 class ConfigManager(
     initConfig: Config,
-    private val configPath: Path = Path.of(System.getenv("CONFIG_PATH") ?: "config.yaml")
+    private val configPath: Path = Path.of(System.getenv("CONFIG_PATH") ?: "config.json")
 ) {
     private val _config = MutableStateFlow(initConfig)
     val config: StateFlow<Config> = _config.asStateFlow()
@@ -37,7 +37,7 @@ class ConfigManager(
             Files.writeString(path, serialized, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING)
         }
 
-        fun load(path: Path = Path.of(System.getenv("CONFIG_PATH") ?: "config.yaml")): ConfigManager {
+        fun load(path: Path = Path.of(System.getenv("CONFIG_PATH") ?: "config.json")): ConfigManager {
             if (Files.notExists(path)) {
                 val defaultConfig = Config()
                 save(defaultConfig, path)

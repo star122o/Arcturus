@@ -1,5 +1,6 @@
 @file:UseSerializers(PathSerializer::class, DurationSerializer::class)
-package dev.star122o.config
+
+package config
 
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
@@ -25,7 +26,7 @@ object DurationSerializer : KSerializer<Duration> {
 }
 
 @Serializable
-data class NetworkConfig (
+data class NetworkConfig(
     val networkHost: String = "server.slsknet.org",
     val networkPort: Int = 2242,
 
@@ -37,7 +38,7 @@ data class NetworkConfig (
 )
 
 @Serializable
-data class UserConfig (
+data class UserConfig(
     val username: String = "",
     val password: String = ""
 )
@@ -56,7 +57,7 @@ data class SharedDirectory(
 )
 
 @Serializable
-data class ShareConfig (
+data class ShareConfig(
     val sharedDirectories: List<SharedDirectory> = emptyList(),
     val excludedPatterns: Set<String> = emptySet(),
     val rescanOnStartup: Boolean = false,
@@ -67,7 +68,7 @@ data class ShareConfig (
 )
 
 @Serializable
-data class TransferConfig (
+data class TransferConfig(
     // download
     val downloadDir: Path = Path.of("./downloads"),
     val incompleteDir: Path = Path.of("./incomplete"),
@@ -82,13 +83,13 @@ data class TransferConfig (
 )
 
 @Serializable
-data class DistributionConfig (
+data class DistributionConfig(
     val acceptChildren: Boolean = true, // code 100
     val maxChildren: UInt = 10u,
 )
 
 @Serializable
-data class Config (
+data class Config(
     val user: UserConfig = UserConfig(),
     val network: NetworkConfig = NetworkConfig(),
     val transfer: TransferConfig = TransferConfig(),
