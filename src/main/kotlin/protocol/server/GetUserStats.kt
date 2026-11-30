@@ -28,7 +28,7 @@ object GetUserStats {
         override fun decode(reader: ByteReader): Response {
             return Response(
                 username = reader.readString(),
-                averageSpeed = reader.readLong(),
+                averageSpeed = reader.readInt().toLong(),
                 uploadNumber = reader.readLong(),
                 files = reader.readInt(),
                 dirs = reader.readInt()

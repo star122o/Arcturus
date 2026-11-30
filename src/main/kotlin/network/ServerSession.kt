@@ -155,12 +155,12 @@ class ServerSession private constructor(
             client: ServerClient,
             username: String,
             password: String,
-            parentScope: CoroutineScope? = null
+            parentScope: CoroutineScope,
         ): ServerSession {
             return when (val response = client.login(username, password)) {
                 is LoginResponse.Error -> throw LoginException(response.reason)
                 is LoginResponse.Success -> {
-                    val parentJob = parentScope?.coroutineContext?.get(Job)
+                    val parentJob = parentScope.coroutineContext[Job]
                     val sessionScope = CoroutineScope(SupervisorJob(parentJob) + Dispatchers.IO)
                     ServerSession(
                         client = client,

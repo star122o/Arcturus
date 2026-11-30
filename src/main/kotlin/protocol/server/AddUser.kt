@@ -45,7 +45,7 @@ object AddUser {
             return Response.Found(
                 username = username,
                 status = reader.readInt(),
-                averageSpeed = reader.readLong(),
+                averageSpeed = reader.readInt().toLong(),
                 uploadNumber = reader.readLong(),
                 files = reader.readInt(),
                 dirs = reader.readInt(),

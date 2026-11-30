@@ -29,6 +29,10 @@ import protocol.Message
 import protocol.MessageDecodeException
 import protocol.MessageRegistry
 import protocol.OutgoingMessage
+import protocol.server.AddUser
+import protocol.server.CheckPrivileges
+import protocol.server.GetUserStats
+import protocol.server.GetUserStatus
 import protocol.server.LoginRequest
 import protocol.server.LoginResponse
 import java.io.IOException
@@ -56,7 +60,14 @@ private data class ActiveSocket(
 
 class ServerClient(
     private val defaultConfig: NetworkConfig = NetworkConfig(),
-    private val registry: MessageRegistry = MessageRegistry(LoginResponse, codeWidth = CodeWidth.INT),
+    private val registry: MessageRegistry = MessageRegistry(
+            LoginResponse,
+            AddUser.Decoder,
+            GetUserStatus.Decoder,
+            GetUserStats.Decoder,
+            CheckPrivileges.Decoder,
+            codeWidth = CodeWidth.INT
+        ),
     private val connectTimeout: Int = 10_000,
     private val loginTimeout: Long = 15_000L,
     private val onDecodeError: (MessageDecodeException) -> Unit = { }
