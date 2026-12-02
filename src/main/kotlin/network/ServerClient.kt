@@ -1,6 +1,7 @@
 package network
 
 import config.NetworkConfig
+import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -42,6 +43,8 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration.Companion.milliseconds
+
+private val logger = KotlinLogging.logger {}
 
 sealed interface ConnectionState {
     data object Disconnected : ConnectionState
@@ -95,6 +98,7 @@ class ServerClient(
         if (current != null) {
             runCatching { current.socket.close() }
             _connectionState.value = ConnectionState.Disconnected
+            logger.info { "Connection is closed." }
         }
     }
 
@@ -139,6 +143,7 @@ class ServerClient(
         }
 
         _connectionState.value = ConnectionState.Connecting(host, port)
+        logger.info { "Connecting to $host:$port" }
 
         val socket = Socket()
         var session: ActiveSocket? = null
@@ -158,6 +163,7 @@ class ServerClient(
                 }
                 activeSocket.set(createdSession)
                 _connectionState.value = ConnectionState.Connected(host, port)
+                logger.info { "Connected to $host:$port" }
                 readJob = scope.launch {
                     runReadLoop(createdSession)
                 }
@@ -188,6 +194,8 @@ class ServerClient(
     suspend fun login(username: String, password: String): LoginResponse {
         val session = activeSocket.get() ?: throw IOException("Client is not connected")
 
+        logger.info { "Logging in as $username..." }
+
         return withTimeout(loginTimeout.milliseconds) {
             val deferredResponse = async(start = CoroutineStart.UNDISPATCHED) {
                 messages.filterIsInstance<LoginResponse>().first()
@@ -202,6 +210,8 @@ class ServerClient(
                         username = username,
                         host = response.ipAddress
                     )
+
+                    logger.info { "Successfully logged in." }
                 }
 
                 response
@@ -213,6 +223,7 @@ class ServerClient(
     }
 
     fun close() {
+        logger.info { "Closing connection" }
         synchronized(scopeLock) {
             clientScope.cancel()
             readJob?.cancel()

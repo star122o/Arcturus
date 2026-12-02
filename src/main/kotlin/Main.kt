@@ -1,6 +1,32 @@
 import config.ConfigManager
+import kotlinx.coroutines.runBlocking
+import network.ServerClient
+import network.ServerSession
+import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.delay
+import kotlin.time.Duration.Companion.milliseconds
 
-fun main() {
-    val configManager = ConfigManager.load()
-    val config = configManager.config.value
+private val logger = KotlinLogging.logger {}
+
+fun main() = runBlocking {
+    logger.info { "Initializing skserv..." }
+
+    val config = ConfigManager.load().config.value
+
+    val client = ServerClient()
+    client.connect(
+        config.network.networkHost,
+        config.network.networkPort
+    )
+
+    val session = ServerSession.start(
+        client,
+        config.user.username,
+        config.user.password,
+        parentScope = this
+    )
+
+    delay(5_000.milliseconds)
+    session.close()
+    client.close()
 }

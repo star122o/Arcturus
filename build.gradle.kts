@@ -1,6 +1,7 @@
 plugins {
     kotlin("jvm") version "2.4.21"
     kotlin("plugin.serialization") version "2.4.21"
+    id("com.gradleup.shadow") version "9.6.1"
 }
 
 group = "dev.star122o.skserv"
@@ -14,10 +15,17 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.11.0")
     implementation("ch.qos.logback:logback-classic:1.6.8")
+    implementation("io.github.oshai:kotlin-logging-jvm:8.0.7")
 }
 
 kotlin {
     jvmToolchain(25)
+}
+
+tasks.shadowJar {
+    manifest {
+        attributes["Main-Class"] = "MainKt"
+    }
 }
 
 tasks.test {
