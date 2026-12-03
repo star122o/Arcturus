@@ -128,6 +128,10 @@ class ServerSession private constructor(
         client.send(SetStatus(status))
     }
 
+    suspend fun setListenPort(port: Int) {
+        client.send(SetListenPort(port))
+    }
+
     suspend fun watchUser(username: String) {
         client.send(AddUser.Request(username))
     }
@@ -155,6 +159,7 @@ class ServerSession private constructor(
             client: ServerClient,
             username: String,
             password: String,
+            listenPort: Int,
             parentScope: CoroutineScope,
         ): ServerSession {
             return when (val response = client.login(username, password)) {
@@ -168,6 +173,7 @@ class ServerSession private constructor(
                         publicIp = response.ipAddress,
                         scope = sessionScope,
                     ).apply {
+                        setListenPort(listenPort)
                         setStatus(OnlineStatus.ONLINE)
                         checkPrivileges()
                     }
@@ -176,4 +182,3 @@ class ServerSession private constructor(
         }
     }
 }
-
