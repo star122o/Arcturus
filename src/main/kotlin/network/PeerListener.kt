@@ -15,6 +15,7 @@ import java.io.OutputStream
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.util.concurrent.ConcurrentHashMap
 
 private val logger = KotlinLogging.logger {}
 
@@ -46,66 +47,83 @@ class PeerListener(
     private val scope = CoroutineScope(SupervisorJob(parentScope.coroutineContext[Job]) + Dispatchers.IO)
     private val incoming = Channel<IncomingPeer>(capacity = 64)
     val connections: ReceiveChannel<IncomingPeer> = incoming
+    private val handshakingSockets = ConcurrentHashMap.newKeySet<Socket>()
 
+    @Volatile
     private var serverSocket: ServerSocket? = null
+
+    val boundPort: Int = checkNotNull(serverSocket) { "Listener has not been started" }.localPort
 
     @Synchronized
     fun start() {
         check(serverSocket == null) { "Server socket is already started" }
         val server = ServerSocket()
         server.reuseAddress = true
-        server.bind(InetSocketAddress(bindHost, port), 50)
+        try {
+            server.bind(InetSocketAddress(bindHost, port), 50)
+        } catch (e: Exception) {
+            runCatching { server.close() }
+            throw e
+        }
+
         serverSocket = server
-        logger.info { "Server socket started" }
-        scope.launch { acceptLoop(server) }
+        logger.info { "Server socket started on $bindHost:${server.localPort}" }
+
+        scope.launch {
+            acceptLoop(server)
+        }
     }
 
     @Synchronized
     fun stop() {
-        runCatching { serverSocket?.close() }
+        val server = serverSocket
         serverSocket = null
+        runCatching { serverSocket?.close() }
+
+        handshakingSockets.forEach { socket -> runCatching { socket.close() } }
+
         scope.cancel()
         incoming.close()
         logger.info { "Server socket stopped" }
     }
 
     private suspend fun acceptLoop(server: ServerSocket) {
-        while (true) {
+        while (currentCoroutineContext().isActive) {
             val socket = try {
                 withContext(Dispatchers.IO) {
                     server.accept()
                 }
             } catch (e: Exception) {
-                if (e is CancellationException) {
-                    currentCoroutineContext().ensureActive()
-                }
+                if (e is CancellationException) throw e
                 if (server.isClosed) return
                 logger.error(e) { "Failed to accept connection." }
                 continue
             }
+            handshakingSockets.add(socket)
             scope.launch { handleSocket(socket) }
         }
     }
 
     private suspend fun handleSocket(socket: Socket) {
-        val peer = try {
-            performHandshake(socket)
-        } catch (e: CancellationException) {
-            runCatching { socket.close() }
-            throw e
-        } catch (e: Exception) {
-            logger.error(e) { "Failed to accept connection from ${socket.inetAddress}: ${e.message}" }
-            runCatching { socket.close() }
-            return
-        }
+        var handedOff = false
 
         try {
+            val peer = performHandshake(socket)
+
             incoming.send(peer)
+            handedOff = true
+
+            logger.debug { "Accepted peer handshake from ${peer.remoteAddress}: ${peer.handshake}" }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            if (e is CancellationException) {
-                currentCoroutineContext().ensureActive()
+            logger.debug(e) { "Failed to accept incoming connection from ${socket.inetAddress}: ${e.message}" }
+        } finally {
+            handshakingSockets.remove(socket)
+
+            if (!handedOff) {
+                runCatching { socket.close() }
             }
-            runCatching { socket.close() }
         }
     }
 

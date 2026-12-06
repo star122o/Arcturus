@@ -1,10 +1,13 @@
 package network
 
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import protocol.ByteWriter
+import protocol.OutgoingMessage
 import protocol.server.*
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -25,6 +28,8 @@ class ServerSession private constructor(
     private val client: ServerClient,
     val username: String,
     val publicIp: String,
+    private val bindHost: String,
+    requestedListenPort: Int,
     private val scope: CoroutineScope
 ) {
     private val _privilegesRemaining = MutableStateFlow(0)
@@ -33,7 +38,13 @@ class ServerSession private constructor(
     private val _watchedUsers = MutableStateFlow(emptyMap<String, WatchedUser>())
     val watchedUsers: StateFlow<Map<String, WatchedUser>> = _watchedUsers.asStateFlow()
 
+    private val peerListener = PeerListener(bindHost, requestedListenPort, scope)
+
+    val incomingPeers: ReceiveChannel<IncomingPeer> = peerListener.connections
+    val listenPort: Int = peerListener.boundPort
+
     init {
+        peerListener.start()
         startPingLoop() // prevent getting kicked/timed out by server
         startMessageDispatcher()
     }
@@ -150,6 +161,20 @@ class ServerSession private constructor(
         client.send(CheckPrivileges.Request)
     }
 
+    suspend fun send(code: Int, payload: ByteArray) {
+        require(code >= 0) { "Message code must be non-negative" }
+        client.send(RawServerMessage(code, payload))
+    }
+
+    private data class RawServerMessage(
+        override val code: Int,
+        private val payload: ByteArray
+    ): OutgoingMessage {
+        override fun write(writer: ByteWriter) {
+            writer.writeBytes(payload)
+        }
+    }
+
     fun close() {
         scope.cancel()
     }
@@ -161,22 +186,37 @@ class ServerSession private constructor(
             password: String,
             listenPort: Int,
             parentScope: CoroutineScope,
+            bindHost: String = "0.0.0.0"
         ): ServerSession {
             return when (val response = client.login(username, password)) {
                 is LoginResponse.Error -> throw LoginException(response.reason)
                 is LoginResponse.Success -> {
                     val parentJob = parentScope.coroutineContext[Job]
                     val sessionScope = CoroutineScope(SupervisorJob(parentJob) + Dispatchers.IO)
-                    ServerSession(
-                        client = client,
-                        username = username,
-                        publicIp = response.ipAddress,
-                        scope = sessionScope,
-                    ).apply {
-                        setListenPort(listenPort)
-                        setStatus(OnlineStatus.ONLINE)
-                        checkPrivileges()
+                    val session = try {
+                        ServerSession(
+                            client = client,
+                            username = username,
+                            publicIp = response.ipAddress,
+                            bindHost = bindHost,
+                            requestedListenPort = listenPort,
+                            scope = sessionScope
+                        )
+                    } catch (e: Exception) {
+                        sessionScope.cancel()
+                        throw e
                     }
+
+                     try {
+                         session.setListenPort(session.listenPort)
+                         session.setStatus(OnlineStatus.ONLINE)
+                         session.checkPrivileges()
+                     } catch (e: Exception) {
+                         session.close()
+                         throw e
+                     }
+
+                     session
                 }
             }
         }

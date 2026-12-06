@@ -23,6 +23,7 @@ fun main() = runBlocking {
         client,
         config.user.username,
         config.user.password,
+        listenPort = config.network.listeningPort,
         parentScope = this
     )
 

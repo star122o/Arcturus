@@ -6,7 +6,7 @@ import protocol.Message
 import protocol.MessageDecoder
 import protocol.MessageRegistry
 
-enum class PeerConnectionType (val wire: String) {
+enum class PeerConnectionType(val wire: String) {
     PEER("P"),
     FILE("F"),
     DISTRIBUTED("D");
@@ -18,7 +18,7 @@ enum class PeerConnectionType (val wire: String) {
     }
 }
 
-data class PeerInit (
+data class PeerInit(
     val username: String,
     val connectionType: String,
     val token: Int
@@ -40,7 +40,7 @@ data class PeerInit (
     }
 }
 
-data class PierceFirewall(val token: Int): Message {
+data class PierceFirewall(val token: Int) : Message {
     override val code: Int
         get() = 0
 
