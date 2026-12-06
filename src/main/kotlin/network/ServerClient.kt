@@ -32,10 +32,12 @@ import protocol.MessageRegistry
 import protocol.OutgoingMessage
 import protocol.server.AddUser
 import protocol.server.CheckPrivileges
+import protocol.server.EmbeddedMessage
 import protocol.server.GetUserStats
 import protocol.server.GetUserStatus
 import protocol.server.LoginRequest
 import protocol.server.LoginResponse
+import protocol.server.PossibleParents
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -69,6 +71,8 @@ class ServerClient(
             GetUserStatus.Decoder,
             GetUserStats.Decoder,
             CheckPrivileges.Decoder,
+            PossibleParents.Decoder,
+            EmbeddedMessage.Decoder,
             codeWidth = CodeWidth.INT
         ),
     private val connectTimeout: Int = 10_000,

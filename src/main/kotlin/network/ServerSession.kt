@@ -1,5 +1,6 @@
 package network
 
+import config.DistributionConfig
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,6 +31,7 @@ class ServerSession private constructor(
     val publicIp: String,
     private val bindHost: String,
     requestedListenPort: Int,
+    private val distributionConfig: DistributionConfig,
     private val scope: CoroutineScope
 ) {
     private val _privilegesRemaining = MutableStateFlow(0)
@@ -42,6 +44,14 @@ class ServerSession private constructor(
 
     val incomingPeers: ReceiveChannel<IncomingPeer> = peerListener.connections
     val listenPort: Int = peerListener.boundPort
+
+    val distributedNetwork = DistributedNetwork(
+        username = username,
+        serverSession = this,
+        incomingPeers = incomingPeers,
+        config = distributionConfig,
+        parentScope = scope
+    )
 
     init {
         peerListener.start()
@@ -82,6 +92,14 @@ class ServerSession private constructor(
 
                     is GetUserStats.Response -> {
                         handleUserStatsUpdate(message)
+                    }
+
+                    is PossibleParents -> {
+                        distributedNetwork.onPossibleParents(message.candidates)
+                    }
+
+                    is EmbeddedMessage -> {
+                        distributedNetwork.onEmbeddedMessage(message)
                     }
                 }
             }
@@ -176,6 +194,8 @@ class ServerSession private constructor(
     }
 
     fun close() {
+        distributedNetwork.close()
+        peerListener.stop()
         scope.cancel()
     }
 
@@ -186,6 +206,7 @@ class ServerSession private constructor(
             password: String,
             listenPort: Int,
             parentScope: CoroutineScope,
+            distributionConfig: DistributionConfig,
             bindHost: String = "0.0.0.0"
         ): ServerSession {
             return when (val response = client.login(username, password)) {
@@ -200,6 +221,7 @@ class ServerSession private constructor(
                             publicIp = response.ipAddress,
                             bindHost = bindHost,
                             requestedListenPort = listenPort,
+                            distributionConfig = DistributionConfig(),
                             scope = sessionScope
                         )
                     } catch (e: Exception) {
@@ -211,6 +233,8 @@ class ServerSession private constructor(
                          session.setListenPort(session.listenPort)
                          session.setStatus(OnlineStatus.ONLINE)
                          session.checkPrivileges()
+
+                         session.distributedNetwork.start()
                      } catch (e: Exception) {
                          session.close()
                          throw e

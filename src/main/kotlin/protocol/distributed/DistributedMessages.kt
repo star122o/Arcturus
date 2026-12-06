@@ -15,7 +15,7 @@ data class DistributedSearch(
     override fun encode(): ByteArray {
         val writer = ByteWriter()
 
-        writer.writeInt(1)
+        writer.writeInt(49)
         writer.writeString(username)
         writer.writeInt(token)
         writer.writeString(query)
@@ -26,7 +26,7 @@ data class DistributedSearch(
     companion object {
         fun decode(reader: ByteReader): DistributedSearch {
             val id = reader.readInt()
-            require(id == 1) { "Invalid identifier: $id" }
+            require(id == 49) { "Invalid identifier: $id" }
             return DistributedSearch(
                 username = reader.readString(),
                 token = reader.readInt(),

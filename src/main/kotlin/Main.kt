@@ -24,6 +24,8 @@ fun main() = runBlocking {
         config.user.username,
         config.user.password,
         listenPort = config.network.listeningPort,
+        distributionConfig = config.distribution,
+        bindHost = config.network.listeningHost,
         parentScope = this
     )
 
