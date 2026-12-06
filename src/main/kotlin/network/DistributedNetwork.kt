@@ -27,19 +27,21 @@ class DistributedNetwork (
 
     val searchRequests: SharedFlow<SearchRequest> = router.searchRequests
 
-    suspend fun start() {
+    fun start() {
         requestParent()
     }
 
-    private suspend fun requestParent() {
+    private fun requestParent() {
         parent = null
         branchLevel = 0
         branchRoot = username
 
-        serverSession.send(71, HaveNoParent(true).encode())
-        serverSession.send(127, BranchRoot(username).encode())
-        serverSession.send(126, BranchLevel(0).encode())
-        serverSession.send(100, AcceptChildren(false).encode())
+        scope.launch {
+            serverSession.send(71, HaveNoParent(true).encode())
+            serverSession.send(127, BranchRoot(username).encode())
+            serverSession.send(126, BranchLevel(0).encode())
+            serverSession.send(100, AcceptChildren(false).encode())
+        }
     }
 
     fun onPossibleParents(
@@ -77,13 +79,15 @@ class DistributedNetwork (
         }
     }
 
-    private suspend fun adoptParent(peer: DistributedPeer) {
+    private fun adoptParent(peer: DistributedPeer) {
         parent = peer
         branchLevel = (peer.branchLevel ?: 0) + 1
         branchRoot = peer.branchRoot ?: username
-        serverSession.send(71, HaveNoParent(false).encode())
-        serverSession.send(126, BranchLevel(0).encode())
-        serverSession.send(127, BranchRoot(branchRoot).encode())
+        scope.launch {
+            serverSession.send(71, HaveNoParent(false).encode())
+            serverSession.send(126, BranchLevel(0).encode())
+            serverSession.send(127, BranchRoot(branchRoot).encode())
+        }
     }
 
     fun addChild(peer: DistributedPeer) {
@@ -107,7 +111,7 @@ class DistributedNetwork (
         // @TODO: adapt to the existing peer transport
     }
 
-    suspend fun onParentDisconnected() {
+    fun onParentDisconnected() {
         parent = null
         requestParent()
     }
