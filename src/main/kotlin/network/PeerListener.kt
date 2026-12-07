@@ -52,7 +52,8 @@ class PeerListener(
     @Volatile
     private var serverSocket: ServerSocket? = null
 
-    val boundPort: Int = checkNotNull(serverSocket) { "Listener has not been started" }.localPort
+    val boundPort: Int
+        get() = checkNotNull(serverSocket) { "Listener has not been started" }.localPort
 
     @Synchronized
     fun start() {
@@ -78,7 +79,7 @@ class PeerListener(
     fun stop() {
         val server = serverSocket
         serverSocket = null
-        runCatching { serverSocket?.close() }
+        runCatching { server?.close() }
 
         handshakingSockets.forEach { socket -> runCatching { socket.close() } }
 

@@ -43,7 +43,8 @@ class ServerSession private constructor(
     private val peerListener = PeerListener(bindHost, requestedListenPort, scope)
 
     val incomingPeers: ReceiveChannel<IncomingPeer> = peerListener.connections
-    val listenPort: Int = peerListener.boundPort
+    val listenPort: Int
+        get() = peerListener.boundPort
 
     val distributedNetwork = DistributedNetwork(
         username = username,
@@ -221,7 +222,7 @@ class ServerSession private constructor(
                             publicIp = response.ipAddress,
                             bindHost = bindHost,
                             requestedListenPort = listenPort,
-                            distributionConfig = DistributionConfig(),
+                            distributionConfig = distributionConfig,
                             scope = sessionScope
                         )
                     } catch (e: Exception) {

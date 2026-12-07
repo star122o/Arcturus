@@ -93,7 +93,7 @@ class DistributedNetwork(
         SERVER
     }
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob(parentScope.coroutineContext[Job]) + Dispatchers.IO)
     private val events = Channel<Event>(Channel.UNLIMITED)
     private val router = DistributedSearchRouter()
     private val started = AtomicBoolean(false)
@@ -160,7 +160,7 @@ class DistributedNetwork(
         events.trySend(Event.LocalSearch(query, token))
     }
 
-    suspend fun handleEvent(event: Event) {
+    private suspend fun handleEvent(event: Event) {
         when (event) {
             Event.RequestParent -> {
                 requestParent()
@@ -225,14 +225,14 @@ class DistributedNetwork(
     private fun handlePossibleParents(candidates: List<ParentCandidate>) {
         if (parent != null || serverIsParentRoot) return
 
-        for ((username, ipAddress, port) in candidates) {
+        for (candidate in candidates) {
             val key = username.lowercase()
             if (key == username.lowercase() || potentialParents.containsKey(key) || children.containsKey(key)) continue
-            if (port !in 1..65535 || ipAddress.isBlank()) continue
+            if (candidate.port !in 1..65535 || candidate.ipAddress.isBlank()) continue
 
             val peer = DistributedPeer(
                 username = username,
-                ipAddress = InetSocketAddress(ipAddress, port),
+                ipAddress = InetSocketAddress(candidate.ipAddress, candidate.port),
                 role = DistributedPeerRole.POTENTIAL_PARENT,
                 token = nextNonZeroToken()
             )
@@ -357,7 +357,7 @@ class DistributedNetwork(
         startPeerReadLoop(peer, connection)
     }
 
-    suspend fun onParentSearch(
+    private suspend fun onParentSearch(
         peer: DistributedPeer,
         search: DistributedSearch,
         rawPayload: ByteArray
@@ -580,7 +580,7 @@ class DistributedNetwork(
         val key = peer.username.lowercase()
 
         if (
-            key == username.lowercase() || potentialParents.containsKey(key) || children.containsKey(key) || (parent == null && !serverIsParentRoot) || !config.acceptChildren || children.size.toUInt() >= config.maxChildren
+            key == username.lowercase() || potentialParents.containsKey(key) || parent?.username?.equals(peer.username, ignoreCase = true) == true || children.containsKey(key) || (parent == null && !serverIsParentRoot) || !config.acceptChildren || children.size.toUInt() >= config.maxChildren
         ) {
             if (parent != null || serverIsParentRoot) {
                 publishAcceptChildren()
@@ -661,6 +661,7 @@ class DistributedNetwork(
         val snapshot = children.values.toList()
 
         for (child in snapshot) {
+            sendToPeer(child, DISTRIBUTED_BRANCH_ROOT_CODE, DistributedBranchRoot(branchRoot).encode())
             sendToPeer(child, DISTRIBUTED_BRANCH_LEVEL_CODE, DistributedBranchLevel(branchLevel).encode())
         }
     }

@@ -28,8 +28,4 @@ fun main() = runBlocking {
         bindHost = config.network.listeningHost,
         parentScope = this
     )
-
-    delay(5_000.milliseconds)
-    session.close()
-    client.close()
 }

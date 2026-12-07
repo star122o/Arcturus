@@ -27,7 +27,8 @@ class DistributedConnection(
     private val writeMutex = Mutex()
     private val closed = AtomicBoolean(false)
 
-    val isClosed: Boolean = closed.get() || socket.isClosed
+    val isClosed: Boolean
+        get() = closed.get() || socket.isClosed
 
     suspend fun send(code: Int, payload: ByteArray) {
         require(code in 0..0xff) { "Code must be between 0 and 0xff" }
