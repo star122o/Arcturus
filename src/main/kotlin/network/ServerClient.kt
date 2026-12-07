@@ -32,7 +32,10 @@ import protocol.MessageRegistry
 import protocol.OutgoingMessage
 import protocol.server.AddUser
 import protocol.server.CheckPrivileges
+import protocol.server.ConnectToPeer
 import protocol.server.EmbeddedMessage
+import protocol.server.FileSearch
+import protocol.server.GetPeerAddress
 import protocol.server.GetUserStats
 import protocol.server.GetUserStatus
 import protocol.server.LoginRequest
@@ -73,6 +76,9 @@ class ServerClient(
             CheckPrivileges.Decoder,
             PossibleParents.Decoder,
             EmbeddedMessage.Decoder,
+            FileSearch.Decoder,
+            GetPeerAddress.Decoder,
+            ConnectToPeer.Decoder,
             codeWidth = CodeWidth.INT
         ),
     private val connectTimeout: Int = 10_000,

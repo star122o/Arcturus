@@ -16,7 +16,7 @@ class DistributedSearchRouter {
     val searchRequests = _searchRequests.asSharedFlow()
 
     suspend fun receive(request: SearchRequest): Boolean {
-        val key = "${request.username}:${request.token}"
+        val key = "${request.username.lowercase()}:${request.token}"
 
         if (!seen.add(key)) {
             return false

@@ -1,0 +1,48 @@
+package network
+
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.sync.Mutex
+import protocol.CodeWidth
+import protocol.Message
+import protocol.MessageRegistry
+import protocol.OutgoingMessage
+import protocol.peer.FileSearchResult
+import java.io.Closeable
+import java.io.InputStream
+import java.io.OutputStream
+import java.net.Socket
+import java.util.concurrent.atomic.AtomicBoolean
+
+class PeerConnection(
+    val socket: Socket,
+    val input: InputStream,
+    val output: OutputStream,
+    val username: String,
+): Closeable {
+    private val closed = AtomicBoolean(false)
+    private val writeMutex = Mutex()
+
+    private val registry = MessageRegistry(FileSearchResult.Companion.Decoder, codeWidth = CodeWidth.INT)
+
+    val isClosed: Boolean get() = closed.get() || socket.isClosed
+
+    suspend fun send(message: OutgoingMessage) {
+        require(message.codeWidth == CodeWidth.INT) { "Peer connections require four-byte message codes" }
+        check(!isClosed) { "Connection to $username is closed" }
+        output.writeFrame(message, writeMutex)
+    }
+
+    suspend fun readLoop(onMessage: suspend (Message) -> Unit) {
+        while (currentCoroutineContext().isActive && !isClosed) {
+            val frame = input.readFrame() ?: return
+            onMessage(registry.dispatch(frame))
+        }
+    }
+
+    override fun close() {
+        if (closed.compareAndSet(false, true)) {
+            runCatching { socket.close() }
+        }
+    }
+}

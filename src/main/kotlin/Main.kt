@@ -3,7 +3,9 @@ import kotlinx.coroutines.runBlocking
 import network.ServerClient
 import network.ServerSession
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Duration.Companion.milliseconds
 
 private val logger = KotlinLogging.logger {}
@@ -25,7 +27,20 @@ fun main() = runBlocking {
         config.user.password,
         listenPort = config.network.listeningPort,
         distributionConfig = config.distribution,
+        shareConfig = config.share,
         bindHost = config.network.listeningHost,
         parentScope = this
     )
+
+    val mainJob = coroutineContext[Job]
+
+    Runtime.getRuntime().addShutdownHook(Thread ({
+        logger.info { "Shutdown signal received" }
+        mainJob?.cancel()
+
+        runCatching { session.close() }
+        runCatching { client.close() }
+
+        logger.info { "Shutdown signal completed" }
+    }, "shutdown-hook"))
 }

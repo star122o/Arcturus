@@ -1,16 +1,26 @@
 package network
 
 import config.DistributionConfig
+import config.ShareConfig
+import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import protocol.ByteWriter
 import protocol.OutgoingMessage
+import protocol.peer.FileSearchResult
 import protocol.server.*
+import share.ShareIndex
+import java.security.SecureRandom
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration.Companion.milliseconds
+
+private val logger = KotlinLogging.logger {}
 
 class LoginException(reason: String) : Exception("Error while logging in: $reason")
 
@@ -32,6 +42,7 @@ class ServerSession private constructor(
     private val bindHost: String,
     requestedListenPort: Int,
     private val distributionConfig: DistributionConfig,
+    private val shareConfig: ShareConfig,
     private val scope: CoroutineScope
 ) {
     private val _privilegesRemaining = MutableStateFlow(0)
@@ -46,6 +57,28 @@ class ServerSession private constructor(
     val listenPort: Int
         get() = peerListener.boundPort
 
+    private val shareIndex = ShareIndex(shareConfig)
+
+    private val searchResultAggregator = SearchResultAggregator()
+
+    private val searchTokenRandom = SecureRandom()
+
+    private val peerAddressWaiters = ConcurrentHashMap<String, CompletableDeferred<GetPeerAddress.Response>>()
+
+    private val peerAddressLocks = ConcurrentHashMap<String, Mutex>()
+
+    private val peerNetwork = PeerNetwork(
+        username = username,
+        parentScope = scope,
+        sendServerMessage = { message -> client.send(message) },
+        getPeerAddress = ::getPeerAddress,
+        onSearchResult = searchResultAggregator::add
+    )
+
+    val incomingFilePeers: ReceiveChannel<IncomingPeer> = peerNetwork.incomingFilePeers
+
+    val searchResults: StateFlow<Map<Int, List<FileSearchResult>>> = searchResultAggregator.results
+
     val distributedNetwork = DistributedNetwork(
         username = username,
         serverSession = this,
@@ -58,6 +91,11 @@ class ServerSession private constructor(
         peerListener.start()
         startPingLoop() // prevent getting kicked/timed out by server
         startMessageDispatcher()
+        startSearchRequestCollector()
+
+        scope.launch {
+            shareIndex.refresh()
+        }
     }
 
     private fun startPingLoop() {
@@ -70,6 +108,24 @@ class ServerSession private constructor(
                     throw e
                 } catch (_: Exception) {
                     break
+                }
+            }
+        }
+    }
+
+    private fun startSearchRequestCollector() {
+        scope.launch {
+            distributedNetwork.searchRequests.collect { request ->
+                scope.launch {
+                    try {
+                        val matches = shareIndex.search(request.query)
+
+                        peerNetwork.respondToSearch(request, matches)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        logger.error(e) { "Failed to search ${request.query} for ${request.username}" }
+                    }
                 }
             }
         }
@@ -101,6 +157,18 @@ class ServerSession private constructor(
 
                     is EmbeddedMessage -> {
                         distributedNetwork.onEmbeddedMessage(message)
+                    }
+
+                    is FileSearch.Incoming -> {
+                        distributedNetwork.onServerSearch(message)
+                    }
+
+                    is GetPeerAddress.Response -> {
+                        peerAddressWaiters[message.username.lowercase()]?.complete(message)
+                    }
+
+                    is ConnectToPeer.Response -> {
+                        peerNetwork.onConnectToPeer(message)
                     }
                 }
             }
@@ -154,6 +222,28 @@ class ServerSession private constructor(
         }
     }
 
+    fun search(query: String): Int {
+        var token: Int
+
+        do {
+            token = searchTokenRandom.nextInt()
+        } while (token == 0)
+
+        return search(query, token)
+    }
+
+    fun search(query: String, token: Int): Int {
+        require(token != 0)
+
+        searchResultAggregator.begin(token)
+        distributedNetwork.search(query, token)
+        return token
+    }
+
+    fun clearSearchResults(token: Int) {
+        searchResultAggregator.clear(token)
+    }
+
     suspend fun setStatus(status: OnlineStatus) {
         client.send(SetStatus(status))
     }
@@ -185,6 +275,38 @@ class ServerSession private constructor(
         client.send(RawServerMessage(code, payload))
     }
 
+    suspend fun send(message: OutgoingMessage) {
+        client.send(message)
+    }
+
+    internal suspend fun onIncomingPeer(peer: IncomingPeer) {
+        peerNetwork.handleIncomingPeer(peer)
+    }
+
+    private suspend fun getPeerAddress(username: String): GetPeerAddress.Response {
+        val key = username.lowercase()
+
+        val lock = peerAddressLocks.computeIfAbsent(key) {
+            Mutex()
+        }
+
+        return lock.withLock {
+            val deferred = CompletableDeferred<GetPeerAddress.Response>()
+
+            peerAddressWaiters[key] = deferred
+
+            try {
+                client.send(GetPeerAddress.Request(username))
+
+                withTimeout(15000L.milliseconds) {
+                    deferred.await()
+                }
+            } finally {
+                peerAddressWaiters.remove(key, deferred)
+            }
+        }
+    }
+
     private data class RawServerMessage(
         override val code: Int,
         private val payload: ByteArray
@@ -196,6 +318,7 @@ class ServerSession private constructor(
 
     fun close() {
         distributedNetwork.close()
+        peerNetwork.close()
         peerListener.stop()
         scope.cancel()
     }
@@ -208,6 +331,7 @@ class ServerSession private constructor(
             listenPort: Int,
             parentScope: CoroutineScope,
             distributionConfig: DistributionConfig,
+            shareConfig: ShareConfig = ShareConfig(),
             bindHost: String = "0.0.0.0"
         ): ServerSession {
             return when (val response = client.login(username, password)) {
@@ -223,6 +347,7 @@ class ServerSession private constructor(
                             bindHost = bindHost,
                             requestedListenPort = listenPort,
                             distributionConfig = distributionConfig,
+                            shareConfig = shareConfig,
                             scope = sessionScope
                         )
                     } catch (e: Exception) {

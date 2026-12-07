@@ -81,6 +81,9 @@ class DistributedNetwork(
         ) : Event
 
         data class Embedded(val message: EmbeddedMessage) : Event
+
+        data class ServerSearch(val request: SearchRequest) : Event
+
         data class LocalSearch(
             val query: String,
             val token: Int
@@ -151,13 +154,27 @@ class DistributedNetwork(
         events.trySend(Event.Embedded(message))
     }
 
+    fun onServerSearch(search: FileSearch.Incoming) {
+        events.trySend(
+            Event.ServerSearch(
+                SearchRequest(
+                    username = search.username,
+                    token = search.token,
+                    query = search.query,
+                )
+            )
+        )
+    }
+
     fun search(
         query: String,
         token: Int = nextNonZeroToken()
-    ) {
+    ): Int {
         require(token != 0) { "Distributed search token must be non-zero" }
 
         events.trySend(Event.LocalSearch(query, token))
+
+        return token
     }
 
     private suspend fun handleEvent(event: Event) {
@@ -213,6 +230,10 @@ class DistributedNetwork(
                 handleEmbeddedMessage(event.message)
             }
 
+            is Event.ServerSearch -> {
+                handleServerSearch(event.request)
+            }
+
             is Event.LocalSearch -> {
                 handleLocalSearch(
                     event.query,
@@ -226,12 +247,12 @@ class DistributedNetwork(
         if (parent != null || serverIsParentRoot) return
 
         for (candidate in candidates) {
-            val key = username.lowercase()
+            val key = candidate.username.lowercase()
             if (key == username.lowercase() || potentialParents.containsKey(key) || children.containsKey(key)) continue
             if (candidate.port !in 1..65535 || candidate.ipAddress.isBlank()) continue
 
             val peer = DistributedPeer(
-                username = username,
+                username = candidate.username,
                 ipAddress = InetSocketAddress(candidate.ipAddress, candidate.port),
                 role = DistributedPeerRole.POTENTIAL_PARENT,
                 token = nextNonZeroToken()
@@ -322,7 +343,9 @@ class DistributedNetwork(
         val handshake = incomingPeer.handshake
 
         if (handshake !is Handshake.Direct || handshake.type != PeerConnectionType.DISTRIBUTED) {
-            runCatching { incomingPeer.socket.close() }
+            // preserves the existing D connection handling while routing P, F, and indirect connections to PeerNetwork
+//            runCatching { incomingPeer.socket.close() }
+            serverSession.onIncomingPeer(incomingPeer)
             return
         }
 
@@ -515,18 +538,36 @@ class DistributedNetwork(
     }
 
     private suspend fun handleLocalSearch(query: String, token: Int) {
-        val search = SearchRequest(username, token, query)
-        if (!router.receive(search)) return
+//        val search = SearchRequest(username, token, query)
+//        if (!router.receive(search)) return
+//
+//        val payload = DistributedSearch(username, token, query).encode()
+//
+//        val currentParent = parent
+//
+//        if (currentParent != null) {
+//            sendToPeer(currentParent, DISTRIBUTED_SEARCH_CODE, payload)
+//        } else if (serverIsParentRoot) {
+//            forwardToChildren(payload)
+//        }
 
-        val payload = DistributedSearch(username, token, query).encode()
+        serverSession.send(FileSearch.Request(token = token, query = query))
+    }
 
-        val currentParent = parent
+    private suspend fun handleServerSearch(search: SearchRequest) {
+        if (search.username.equals(username, ignoreCase = true)) return
 
-        if (currentParent != null) {
-            sendToPeer(currentParent, DISTRIBUTED_SEARCH_CODE, payload)
-        } else if (serverIsParentRoot) {
-            forwardToChildren(payload)
-        }
+        val payload = DistributedSearch(
+            username = search.username,
+            token = search.token,
+            query = search.query,
+        ).encode()
+
+        processSearch(
+            search = search,
+            rawPayload = payload,
+            origin = SearchOrigin.SERVER
+        )
     }
 
     private suspend fun processSearch(

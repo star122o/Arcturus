@@ -51,9 +51,16 @@ data class PeerInit(
     }
 }
 
-data class PierceFirewall(val token: Int) : Message {
+data class PierceFirewall(val token: Int) : OutgoingMessage {
     override val code: Int
         get() = 0
+
+    override val codeWidth: CodeWidth
+        get() = CodeWidth.BYTE
+
+    override fun write(writer: ByteWriter) {
+        writer.writeInt(token)
+    }
 
     object Decoder : MessageDecoder<PierceFirewall> {
         override val code: Int
