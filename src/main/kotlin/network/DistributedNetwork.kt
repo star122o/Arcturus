@@ -222,17 +222,17 @@ class DistributedNetwork(
         }
     }
 
-    private suspend fun handlePossibleParents(candidates: List<ParentCandidate>) {
+    private fun handlePossibleParents(candidates: List<ParentCandidate>) {
         if (parent != null || serverIsParentRoot) return
 
-        for (candidate in candidates) {
-            val key = candidate.username.lowercase()
+        for ((username, ipAddress, port) in candidates) {
+            val key = username.lowercase()
             if (key == username.lowercase() || potentialParents.containsKey(key) || children.containsKey(key)) continue
-            if (candidate.port !in 1..65535 || candidate.ipAddress.isBlank()) continue
+            if (port !in 1..65535 || ipAddress.isBlank()) continue
 
             val peer = DistributedPeer(
-                username = candidate.username,
-                ipAddress = InetSocketAddress(candidate.ipAddress, candidate.port),
+                username = username,
+                ipAddress = InetSocketAddress(ipAddress, port),
                 role = DistributedPeerRole.POTENTIAL_PARENT,
                 token = nextNonZeroToken()
             )

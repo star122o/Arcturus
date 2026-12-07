@@ -12,7 +12,7 @@ import protocol.OutgoingMessage
 import protocol.server.*
 import kotlin.time.Duration.Companion.milliseconds
 
-class LoginException(val reason: String) : Exception("Error while logging in: $reason")
+class LoginException(reason: String) : Exception("Error while logging in: $reason")
 
 data class WatchedUser(
     val username: String,
