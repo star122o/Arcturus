@@ -11,7 +11,13 @@ import java.io.File
 import java.nio.file.*
 import java.util.*
 
-data class SharedFile(val virtualPath: String, val size: Long, val visibility: ShareVisibility)
+data class SharedFile(
+    val virtualPath: String,
+    val size: Long,
+    val visibility: ShareVisibility,
+    internal val localPath: Path,
+    internal val rootPath: Path
+)
 data class ShareStats(val folders: Int, val files: Int)
 
 class ShareIndex(private val config: ShareConfig) {
@@ -109,6 +115,34 @@ class ShareIndex(private val config: ShareConfig) {
         }
     }
 
+    suspend fun resolvePublicFile(virtualPath: String): SharedFile? {
+        val requested = virtualPath.replace('/', '\\').trimStart('\\')
+
+        if (requested.isBlank()) return null
+        if (requested.split('\\').any { it == "." || it == ".." }) return null
+
+        val file = getIndex().firstOrNull {
+            it.visibility == ShareVisibility.PUBLIC && it.virtualPath.equals(requested, ignoreCase = true)
+        } ?: return null
+
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val path = file.localPath
+                val root = file.rootPath
+
+                if (Files.isSymbolicLink(path)) return@runCatching null
+                if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) return@runCatching null
+
+                val realRoot = root.toRealPath()
+                val realPath = path.toRealPath()
+
+                if (!realPath.startsWith(realRoot)) return@runCatching null
+
+                file.copy(size = Files.size(realPath))
+            }.getOrNull()
+        }
+    }
+
     private fun buildIndex(): List<SharedFile> {
         val entries = mutableListOf<SharedFile>()
 
@@ -147,7 +181,9 @@ class ShareIndex(private val config: ShareConfig) {
                         entries += SharedFile(
                             virtualPath,
                             size,
-                            visibility = TODO()
+                            visibility = directory.visibility,
+                            localPath = path,
+                            rootPath = root
                         )
                     }
                 }

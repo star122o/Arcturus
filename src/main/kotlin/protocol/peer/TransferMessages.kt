@@ -55,7 +55,6 @@ data class TransferRequest(
 data class TransferResponse(
     val token: Int,
     val allowed: Boolean,
-    val fileSize: Long? = null,
     val reason: String? = null
 ): OutgoingMessage {
     override val code: Int
@@ -66,9 +65,7 @@ data class TransferResponse(
         writer.writeInt(token)
         writer.writeBoolean(allowed)
 
-        if (allowed) {
-            fileSize?.let(writer::writeLong)
-        } else {
+        if (!allowed) {
             writer.writeString(reason ?: "File not shared.")
         }
     }
@@ -82,7 +79,7 @@ data class TransferResponse(
             val allowed = reader.readBoolean()
 
             return if (allowed) {
-                TransferResponse(token, true, fileSize = reader.readLong())
+                TransferResponse(token, true)
             } else {
                 TransferResponse(token, false, reason = reader.readString())
             }

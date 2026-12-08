@@ -73,7 +73,8 @@ class ServerSession private constructor(
         sendServerMessage = { message -> client.send(message) },
         getPeerAddress = ::getPeerAddress,
         onSearchResult = searchResultAggregator::add,
-        getSharedFileList = shareIndex::sharedFileList
+        getSharedFileList = shareIndex::sharedFileList,
+        resolveSharedFile = shareIndex::resolvePublicFile
     )
 
     val incomingFilePeers: ReceiveChannel<IncomingPeer> = peerNetwork.incomingFilePeers
