@@ -16,8 +16,8 @@ import network.Handshake.*
 import protocol.OutgoingMessage
 import protocol.peer.FileSearchResult
 import protocol.peer.PeerConnectionType
-import protocol.peer.PeerInit
 import protocol.peer.PierceFirewall
+import protocol.peer.SharedFileListResponse
 import protocol.server.ConnectToPeer
 import protocol.server.GetPeerAddress
 import share.SharedFile
@@ -28,6 +28,7 @@ import java.util.concurrent.CancellationException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.time.Duration.Companion.milliseconds
 
 private val logger = KotlinLogging.logger {}
 
@@ -39,6 +40,7 @@ class PeerNetwork(
     parentScope: CoroutineScope,
     private val sendServerMessage: suspend (OutgoingMessage) -> Unit,
     private val getPeerAddress: suspend (String) -> GetPeerAddress.Response,
+    private val getSharedFileList: suspend () -> SharedFileListResponse,
     private val onSearchResult: (FileSearchResult) -> Unit
 ) {
     private data class PendingResponse(
@@ -78,7 +80,7 @@ class PeerNetwork(
 
         val pending = PendingResponse(
             connectToken = connectToken,
-            username = username,
+            username = request.username,
             result = response,
         )
 
@@ -86,20 +88,23 @@ class PeerNetwork(
 
         scope.launch {
             try {
-                sendServerMessage(ConnectToPeer.Request(token = connectToken, username = request.username, connectionType = PeerConnectionType.PEER.wire))
-                val address = getPeerAddress(request.username)
-                val socket = openSocket(address.ipAddress, address.port, PeerInit(username = username, connectionType = PeerConnectionType.PEER.wire, token = 0))
-                val connection = PeerConnection(socket = socket, input = socket.getInputStream(), output = socket.getOutputStream(), username = request.username)
-                if (deliver(connection, pending)) {startReadLoop(connection)} else {connection.close()}
+                sendServerMessage(
+                    ConnectToPeer.Request(
+                        token = connectToken,
+                        username = request.username,
+                        connectionType = PeerConnectionType.PEER.wire
+                    )
+                )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                logger.debug(e) { "Direct peer connection to ${request.username} failed"}
+                removePending(pending)
+                logger.debug(e) { "Could not request peer connection to ${request.username}" }
             }
         }
 
         scope.launch {
-            delay(PENDING_RESPONSE_TIMEOUT)
+            delay(PENDING_RESPONSE_TIMEOUT.milliseconds)
             removePending(pending)
         }
     }
@@ -123,7 +128,9 @@ class PeerNetwork(
                             },
                             withContext(Dispatchers.IO) {
                                 socket.getOutputStream()
-                            }, response.username)
+                            }, onSharedFileListRequest = getSharedFileList,
+                            username = response.username
+                        )
 
                         startReadLoop(connection)
                     } catch (e: CancellationException) {
@@ -171,9 +178,10 @@ class PeerNetwork(
 
                         val connection = PeerConnection(
                             socket = incoming.socket,
-                            username = username,
+                            username = handshake.username,
                             input = incoming.input,
                             output = incoming.output,
+                            onSharedFileListRequest = getSharedFileList,
                         )
 
                         sendPendingForUsername(
@@ -203,9 +211,10 @@ class PeerNetwork(
 
                 val connection = PeerConnection(
                     socket = incoming.socket,
-                    username = username,
+                    username = pending.username,
                     input = incoming.input,
                     output = incoming.output,
+                    onSharedFileListRequest = getSharedFileList,
                 )
 
                 if (deliver(connection, pending)) {

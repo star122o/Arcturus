@@ -26,12 +26,21 @@ object GetUserStats {
     object Decoder : MessageDecoder<Response> {
         override val code: Int = CODE
         override fun decode(reader: ByteReader): Response {
+            val username = reader.readString()
+            val averageSpeed = reader.readInt().toLong()
+            val uploadNumber = reader.readInt().toLong()
+
+            reader.readInt()
+
+            val files = reader.readInt()
+            val dirs = reader.readInt()
+
             return Response(
-                username = reader.readString(),
-                averageSpeed = reader.readInt().toLong(),
-                uploadNumber = reader.readLong(),
-                files = reader.readInt(),
-                dirs = reader.readInt()
+                username = username,
+                averageSpeed = averageSpeed,
+                uploadNumber = uploadNumber,
+                files = files,
+                dirs = dirs
             )
         }
     }

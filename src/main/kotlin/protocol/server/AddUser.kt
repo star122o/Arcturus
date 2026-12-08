@@ -42,14 +42,30 @@ object AddUser {
                 return Response.NotFound(username)
             }
 
+            val status = reader.readInt()
+            val uploadSpeed = reader.readInt().toLong()
+            val uploadNumber = reader.readInt().toLong()
+
+            // obsolete uint32 field that's still present on the wire for some reason
+            reader.readInt()
+
+            val files = reader.readInt()
+            val dirs = reader.readInt()
+
+            val countryCode = if (status == 1 || status == 2) {
+                reader.readString()
+            } else {
+                ""
+            }
+
             return Response.Found(
                 username = username,
-                status = reader.readInt(),
-                averageSpeed = reader.readLong(),
-                uploadNumber = reader.readLong(),
-                files = reader.readInt(),
-                dirs = reader.readInt(),
-                countryCode = reader.readString()
+                status = status,
+                averageSpeed = uploadSpeed,
+                uploadNumber = uploadNumber,
+                files = files,
+                dirs = dirs,
+                countryCode = countryCode,
             )
         }
     }

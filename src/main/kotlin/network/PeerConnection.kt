@@ -8,6 +8,14 @@ import protocol.Message
 import protocol.MessageRegistry
 import protocol.OutgoingMessage
 import protocol.peer.FileSearchResult
+import protocol.peer.QueueUpload
+import protocol.peer.SharedFileListRequest
+import protocol.peer.SharedFileListResponse
+import protocol.peer.TransferRequest
+import protocol.peer.TransferResponse
+import protocol.peer.UploadDenied
+import protocol.peer.UploadFailed
+import share.SharedFile
 import java.io.Closeable
 import java.io.InputStream
 import java.io.OutputStream
@@ -19,11 +27,22 @@ class PeerConnection(
     val input: InputStream,
     val output: OutputStream,
     val username: String,
+    private val onSharedFileListRequest: suspend () -> SharedFileListResponse
 ): Closeable {
     private val closed = AtomicBoolean(false)
     private val writeMutex = Mutex()
 
-    private val registry = MessageRegistry(FileSearchResult.Companion.Decoder, codeWidth = CodeWidth.INT)
+    private val registry = MessageRegistry(
+        FileSearchResult.Companion.Decoder,
+        SharedFileListRequest.Decoder,
+        SharedFileListResponse.Decoder,
+        TransferRequest.Decoder,
+        TransferResponse.Decoder,
+        QueueUpload.Decoder,
+        UploadDenied.Decoder,
+        UploadFailed.Decoder,
+        codeWidth = CodeWidth.INT
+    )
 
     val isClosed: Boolean get() = closed.get() || socket.isClosed
 
@@ -36,7 +55,11 @@ class PeerConnection(
     suspend fun readLoop(onMessage: suspend (Message) -> Unit) {
         while (currentCoroutineContext().isActive && !isClosed) {
             val frame = input.readFrame() ?: return
-            onMessage(registry.dispatch(frame))
+
+            when (val message = registry.dispatch(frame)) {
+                SharedFileListRequest -> send(onSharedFileListRequest())
+                else -> onMessage(message)
+            }
         }
     }
 

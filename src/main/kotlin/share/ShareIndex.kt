@@ -6,17 +6,25 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import protocol.peer.SharedFileListResponse
 import java.io.File
 import java.nio.file.*
 import java.util.*
 
-data class SharedFile(val virtualPath: String, val size: Long)
+data class SharedFile(val virtualPath: String, val size: Long, val visibility: ShareVisibility)
+data class ShareStats(val folders: Int, val files: Int)
 
 class ShareIndex(private val config: ShareConfig) {
     private val mutex = Mutex()
 
     @Volatile
     private var indexedFiles: List<SharedFile>? = null
+
+    @Volatile
+    private var indexedStats = ShareStats(0, 0)
+
+    val stats: ShareStats
+        get() = indexedStats
 
     private val excludedMatchers: List<PathMatcher> = config.excludedPatterns.mapNotNull { pattern ->
         val qualified = when {
@@ -28,10 +36,42 @@ class ShareIndex(private val config: ShareConfig) {
         runCatching { FileSystems.getDefault().getPathMatcher(qualified) }.getOrNull()
     }
 
+    suspend fun sharedFileList(): SharedFileListResponse {
+        val snapshot = getIndex()
+
+        val folders = snapshot.mapNotNull { file ->
+            val separator = file.virtualPath.lastIndexOf('\\')
+            if (separator < 0) return@mapNotNull null
+
+            val folder = file.virtualPath.substring(0, separator)
+            val name = file.virtualPath.substring(separator + 1)
+
+            folder to SharedFileListResponse.FileEntry(
+                name = name,
+                size = file.size
+            )
+        }.groupBy(
+            keySelector = { it.first },
+            valueTransform = { it.second }
+        ).map { (folder, files) ->
+            SharedFileListResponse.Folder(path = folder, files)
+        }.sortedBy { it.path.lowercase(Locale.ROOT) }
+
+        return SharedFileListResponse(folders)
+    }
+
     suspend fun refresh(): Int = withContext(Dispatchers.IO) {
         mutex.withLock {
             val files = buildIndex()
             indexedFiles = files
+
+            val folders = files.mapNotNull { file ->
+                file.virtualPath.substringBeforeLast('\\', "")
+                    .takeIf(String::isNotBlank)
+            }.toSet().size
+
+            indexedStats = ShareStats(folders = folders, files = files.size)
+
             files.size
         }
     }
@@ -104,7 +144,11 @@ class ShareIndex(private val config: ShareConfig) {
                         val virtualPath =
                             listOf(virtualName, relativeName).filter(String::isNotBlank).joinToString("\\")
 
-                        entries += SharedFile(virtualPath, size)
+                        entries += SharedFile(
+                            virtualPath,
+                            size,
+                            visibility = TODO()
+                        )
                     }
                 }
             }

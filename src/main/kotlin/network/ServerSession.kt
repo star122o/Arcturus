@@ -72,7 +72,8 @@ class ServerSession private constructor(
         parentScope = scope,
         sendServerMessage = { message -> client.send(message) },
         getPeerAddress = ::getPeerAddress,
-        onSearchResult = searchResultAggregator::add
+        onSearchResult = searchResultAggregator::add,
+        getSharedFileList = shareIndex::sharedFileList
     )
 
     val incomingFilePeers: ReceiveChannel<IncomingPeer> = peerNetwork.incomingFilePeers
@@ -94,7 +95,27 @@ class ServerSession private constructor(
         startSearchRequestCollector()
 
         scope.launch {
-            shareIndex.refresh()
+            try {
+                val indexedCount = shareIndex.refresh()
+                logger.info { "Indexed $indexedCount public shared files" }
+
+                if (shareConfig.routineRescan) {
+                    val intervalMillis = shareConfig.routineRescanDuration.toMillis()
+
+                    require(intervalMillis > 0) { "routineRescanDuration must be positive" }
+
+                    while (isActive) {
+                        delay(intervalMillis)
+
+                        val count = shareIndex.refresh()
+                        logger.debug { "Routine share rescan indexed $count files" }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                logger.error(e) { "Error while building index" }
+            }
         }
     }
 
@@ -355,18 +376,17 @@ class ServerSession private constructor(
                         throw e
                     }
 
-                     try {
-                         session.setListenPort(session.listenPort)
-                         session.setStatus(OnlineStatus.ONLINE)
-                         session.checkPrivileges()
+                    try {
+                        session.setListenPort(session.listenPort)
+                        session.setStatus(OnlineStatus.ONLINE)
+                        session.checkPrivileges()
+                        session.distributedNetwork.start()
+                    } catch (e: Exception) {
+                        session.close()
+                        throw e
+                    }
 
-                         session.distributedNetwork.start()
-                     } catch (e: Exception) {
-                         session.close()
-                         throw e
-                     }
-
-                     session
+                    session
                 }
             }
         }

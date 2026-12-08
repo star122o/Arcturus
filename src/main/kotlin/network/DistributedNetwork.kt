@@ -93,7 +93,8 @@ class DistributedNetwork(
     private enum class SearchOrigin {
         PARENT,
         CHILD,
-        SERVER
+        SERVER_NOTIFICATION,
+        EMBEDDED
     }
 
     private val scope = CoroutineScope(SupervisorJob(parentScope.coroutineContext[Job]) + Dispatchers.IO)
@@ -557,17 +558,19 @@ class DistributedNetwork(
     private suspend fun handleServerSearch(search: SearchRequest) {
         if (search.username.equals(username, ignoreCase = true)) return
 
-        val payload = DistributedSearch(
-            username = search.username,
-            token = search.token,
-            query = search.query,
-        ).encode()
+//        val payload = DistributedSearch(
+//            username = search.username,
+//            token = search.token,
+//            query = search.query,
+//        ).encode()
+//
+//        processSearch(
+//            search = search,
+//            rawPayload = payload,
+//            origin = SearchOrigin.SERVER_NOTIFICATION
+//        )
 
-        processSearch(
-            search = search,
-            rawPayload = payload,
-            origin = SearchOrigin.SERVER
-        )
+        router.receive(search)
     }
 
     private suspend fun processSearch(
@@ -579,9 +582,11 @@ class DistributedNetwork(
         if (!router.receive(search)) return
 
         when (origin) {
-            SearchOrigin.PARENT, SearchOrigin.SERVER -> {
+            SearchOrigin.PARENT, SearchOrigin.EMBEDDED -> {
                 forwardToChildren(rawPayload)
             }
+
+            SearchOrigin.SERVER_NOTIFICATION -> {}
 
             SearchOrigin.CHILD -> {
                 val currentParent = parent
@@ -613,7 +618,7 @@ class DistributedNetwork(
         broadcastBranchInformation()
 
         processSearch(
-            SearchRequest(search.username, search.token, search.query), message.payload, SearchOrigin.SERVER
+            SearchRequest(search.username, search.token, search.query), message.payload, SearchOrigin.EMBEDDED
         )
     }
 
