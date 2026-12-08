@@ -4,14 +4,12 @@ import network.ServerClient
 import network.ServerSession
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.withTimeoutOrNull
-import kotlin.time.Duration.Companion.milliseconds
 
 private val logger = KotlinLogging.logger {}
 
 fun main() = runBlocking {
     logger.info { "Initializing skserv..." }
+    logger.debug { "Debug is enabled" }
 
     val config = ConfigManager.load().config.value
 
