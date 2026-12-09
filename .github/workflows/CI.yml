@@ -1,0 +1,23 @@
+name: CI
+on:
+    push:
+        branches: ["**"]
+jobs:
+    ci:
+        runs-on: ubuntu-latest
+        steps:
+            - name: Checkout repository
+              uses: actions/checkout@v7
+
+            - name: Set up JDK
+              uses: actions/setup-java@v6
+              with:
+                  java-version: "25"
+                  distribution: "zulu"
+                  cache: "gradle"
+
+            - name: Format check
+              run: ./gradlew spotlessCheck
+
+            - name: Build and test
+              run: ./gradlew build
