@@ -4,7 +4,7 @@ plugins {
     id("com.gradleup.shadow") version "9.6.1"
 }
 
-group = "dev.star122o.skserv"
+group = "dev.star122o.Arcturus"
 version = "1.0-SNAPSHOT"
 
 repositories {

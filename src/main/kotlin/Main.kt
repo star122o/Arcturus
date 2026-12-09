@@ -8,7 +8,7 @@ import kotlinx.coroutines.Job
 private val logger = KotlinLogging.logger {}
 
 fun main() = runBlocking {
-    logger.info { "Initializing skserv..." }
+    logger.info { "Initializing Arcturus..." }
     logger.debug { "Debug is enabled" }
 
     val config = ConfigManager.load().config.value
