@@ -5,7 +5,7 @@ import java.net.InetSocketAddress
 enum class DistributedPeerRole {
     POTENTIAL_PARENT,
     PARENT,
-    CHILD
+    CHILD,
 }
 
 data class DistributedPeer(
@@ -16,7 +16,6 @@ data class DistributedPeer(
     var branchRoot: String? = null,
     var connection: DistributedConnection? = null,
     var token: Int = 0,
-
     internal var pendingSearch: SearchRequest? = null,
-    internal var pendingSearchPayload: ByteArray? = null
+    internal var pendingSearchPayload: ByteArray? = null,
 )

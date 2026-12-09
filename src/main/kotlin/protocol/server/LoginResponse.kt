@@ -11,7 +11,7 @@ sealed interface LoginResponse : Message {
     data class Success(
         val greeting: String,
         val ipAddress: String,
-        val hash: String? = null
+        val hash: String? = null,
     ) : LoginResponse
 
     data class Error(
@@ -20,6 +20,7 @@ sealed interface LoginResponse : Message {
 
     companion object : MessageDecoder<LoginResponse> {
         override val code: Int = 1
+
         override fun decode(reader: ByteReader): LoginResponse {
             val succeeded = reader.readBoolean()
             return if (succeeded) {
@@ -30,7 +31,7 @@ sealed interface LoginResponse : Message {
                 Success(greeting, ipAddress, hash)
             } else {
                 Error(
-                    if (reader.hasRemaining()) reader.readString() else ""
+                    if (reader.hasRemaining()) reader.readString() else "",
                 )
             }
         }

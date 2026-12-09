@@ -7,6 +7,7 @@ private const val CODE: Int = 92
 object CheckPrivileges {
     data object Request : OutgoingMessage {
         override val code: Int = CODE
+
         override fun write(writer: ByteWriter) {}
     }
 

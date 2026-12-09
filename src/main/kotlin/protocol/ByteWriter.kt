@@ -46,7 +46,10 @@ class ByteWriter {
 
     fun toPacket(): ByteArray {
         val payload = out.toByteArray()
-        return ByteBuffer.allocate(4 + payload.size).order(ByteOrder.LITTLE_ENDIAN).putInt(payload.size).put(payload)
+        return ByteBuffer.allocate(4 + payload.size)
+            .order(ByteOrder.LITTLE_ENDIAN)
+            .putInt(payload.size)
+            .put(payload)
             .array()
     }
 }

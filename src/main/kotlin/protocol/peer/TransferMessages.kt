@@ -16,8 +16,8 @@ data class TransferRequest(
     val direction: Int,
     val token: Int,
     val filename: String,
-    val fileSize: Long? = null
-): OutgoingMessage {
+    val fileSize: Long? = null,
+) : OutgoingMessage {
     override val code: Int
         get() = TRANSFER_REQUEST_CODE
 
@@ -35,7 +35,7 @@ data class TransferRequest(
         }
     }
 
-    object Decoder: MessageDecoder<TransferRequest> {
+    object Decoder : MessageDecoder<TransferRequest> {
         override val code: Int
             get() = TRANSFER_REQUEST_CODE
 
@@ -55,10 +55,11 @@ data class TransferRequest(
 data class TransferResponse(
     val token: Int,
     val allowed: Boolean,
-    val reason: String? = null
-): OutgoingMessage {
+    val reason: String? = null,
+) : OutgoingMessage {
     override val code: Int
         get() = TRANSFER_RESPONSE_CODE
+
     override val codeWidth = CodeWidth.INT
 
     override fun write(writer: ByteWriter) {
@@ -70,7 +71,7 @@ data class TransferResponse(
         }
     }
 
-    object Decoder: MessageDecoder<TransferResponse> {
+    object Decoder : MessageDecoder<TransferResponse> {
         override val code: Int
             get() = TRANSFER_RESPONSE_CODE
 
@@ -87,7 +88,7 @@ data class TransferResponse(
     }
 }
 
-data class QueueUpload(val filename: String): OutgoingMessage {
+data class QueueUpload(val filename: String) : OutgoingMessage {
     override val code: Int
         get() = QUEUE_UPLOAD_CODE
 
@@ -97,7 +98,7 @@ data class QueueUpload(val filename: String): OutgoingMessage {
         writer.writeString(filename)
     }
 
-    object Decoder: MessageDecoder<QueueUpload> {
+    object Decoder : MessageDecoder<QueueUpload> {
         override val code: Int
             get() = QUEUE_UPLOAD_CODE
 
@@ -107,26 +108,29 @@ data class QueueUpload(val filename: String): OutgoingMessage {
     }
 }
 
-data class UploadFailed(val filename: String): OutgoingMessage {
+data class UploadFailed(val filename: String) : OutgoingMessage {
     override val code: Int
         get() = UPLOAD_FAILED_CODE
+
     override val codeWidth = CodeWidth.INT
 
     override fun write(writer: ByteWriter) {
         writer.writeString(filename)
     }
 
-    object Decoder: MessageDecoder<UploadFailed> {
+    object Decoder : MessageDecoder<UploadFailed> {
         override val code = UPLOAD_FAILED_CODE
+
         override fun decode(reader: ByteReader): UploadFailed {
             return UploadFailed(reader.readString())
         }
     }
 }
 
-data class UploadDenied(val filename: String, val reason: String): OutgoingMessage {
+data class UploadDenied(val filename: String, val reason: String) : OutgoingMessage {
     override val code: Int
         get() = UPLOAD_DENIED_CODE
+
     override val codeWidth = CodeWidth.INT
 
     override fun write(writer: ByteWriter) {
@@ -134,7 +138,7 @@ data class UploadDenied(val filename: String, val reason: String): OutgoingMessa
         writer.writeString(reason)
     }
 
-    object Decoder: MessageDecoder<UploadDenied> {
+    object Decoder : MessageDecoder<UploadDenied> {
         override val code: Int
             get() = UPLOAD_DENIED_CODE
 

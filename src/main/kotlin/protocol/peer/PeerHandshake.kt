@@ -3,7 +3,6 @@ package protocol.peer
 import protocol.ByteReader
 import protocol.ByteWriter
 import protocol.CodeWidth
-import protocol.Message
 import protocol.MessageDecoder
 import protocol.MessageRegistry
 import protocol.OutgoingMessage
@@ -23,7 +22,7 @@ enum class PeerConnectionType(val wire: String) {
 data class PeerInit(
     val username: String,
     val connectionType: String,
-    val token: Int
+    val token: Int,
 ) : OutgoingMessage {
     override val code: Int
         get() = 1
@@ -45,7 +44,7 @@ data class PeerInit(
             return PeerInit(
                 username = reader.readString(),
                 connectionType = reader.readString(),
-                token = reader.readInt()
+                token = reader.readInt(),
             )
         }
     }
@@ -72,8 +71,9 @@ data class PierceFirewall(val token: Int) : OutgoingMessage {
     }
 }
 
-val peerHandshakeRegistry: MessageRegistry = MessageRegistry(
-    PeerInit.Decoder,
-    PierceFirewall.Decoder,
-    codeWidth = CodeWidth.BYTE
-)
+val peerHandshakeRegistry: MessageRegistry =
+    MessageRegistry(
+        PeerInit.Decoder,
+        PierceFirewall.Decoder,
+        codeWidth = CodeWidth.BYTE,
+    )

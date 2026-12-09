@@ -1,9 +1,9 @@
 import config.ConfigManager
+import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
 import network.ServerClient
 import network.ServerSession
-import io.github.oshai.kotlinlogging.KotlinLogging
-import kotlinx.coroutines.Job
 
 private val logger = KotlinLogging.logger {}
 
@@ -16,29 +16,36 @@ fun main() = runBlocking {
     val client = ServerClient()
     client.connect(
         config.network.networkHost,
-        config.network.networkPort
+        config.network.networkPort,
     )
 
-    val session = ServerSession.start(
-        client,
-        config.user.username,
-        config.user.password,
-        listenPort = config.network.listeningPort,
-        distributionConfig = config.distribution,
-        shareConfig = config.share,
-        bindHost = config.network.listeningHost,
-        parentScope = this
-    )
+    val session =
+        ServerSession.start(
+            client,
+            config.user.username,
+            config.user.password,
+            listenPort = config.network.listeningPort,
+            distributionConfig = config.distribution,
+            shareConfig = config.share,
+            bindHost = config.network.listeningHost,
+            parentScope = this,
+        )
 
     val mainJob = coroutineContext[Job]
 
-    Runtime.getRuntime().addShutdownHook(Thread ({
-        logger.info { "Shutdown signal received" }
-        mainJob?.cancel()
+    Runtime.getRuntime()
+        .addShutdownHook(
+            Thread(
+                {
+                    logger.info { "Shutdown signal received" }
+                    mainJob?.cancel()
 
-        runCatching { session.close() }
-        runCatching { client.close() }
+                    runCatching { session.close() }
+                    runCatching { client.close() }
 
-        logger.info { "Shutdown signal completed" }
-    }, "shutdown-hook"))
+                    logger.info { "Shutdown signal completed" }
+                },
+                "shutdown-hook",
+            ),
+        )
 }

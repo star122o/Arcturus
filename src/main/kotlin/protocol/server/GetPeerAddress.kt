@@ -9,7 +9,7 @@ import protocol.OutgoingMessage
 private const val CODE = 3
 
 object GetPeerAddress {
-    data class Request(val username: String): OutgoingMessage {
+    data class Request(val username: String) : OutgoingMessage {
         override val code: Int = CODE
 
         override fun write(writer: ByteWriter) {
@@ -22,12 +22,12 @@ object GetPeerAddress {
         val ipAddress: String,
         val port: Int,
         val obfuscationType: Int,
-        val obfuscatedPort: Int
-    ): Message {
+        val obfuscatedPort: Int,
+    ) : Message {
         override val code: Int = CODE
     }
 
-    object Decoder: MessageDecoder<Response> {
+    object Decoder : MessageDecoder<Response> {
         override val code: Int = CODE
 
         override fun decode(reader: ByteReader): Response {
@@ -37,14 +37,16 @@ object GetPeerAddress {
             val obfuscationType = reader.readInt()
 
             val obfuscatedPortBytes = reader.readBytes(2)
-            val obfuscatedPort = (obfuscatedPortBytes[0].toInt() and 0xff) or ((obfuscatedPortBytes[1].toInt() and 0xff) shl 8)
+            val obfuscatedPort =
+                (obfuscatedPortBytes[0].toInt() and 0xff) or
+                    ((obfuscatedPortBytes[1].toInt() and 0xff) shl 8)
 
             return Response(
                 username = username,
                 ipAddress = ipv4format(ip),
                 port = port,
                 obfuscationType = obfuscationType,
-                obfuscatedPort = obfuscatedPort
+                obfuscatedPort = obfuscatedPort,
             )
         }
 

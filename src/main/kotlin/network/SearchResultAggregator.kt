@@ -17,14 +17,23 @@ class SearchResultAggregator {
         _results.update { current ->
             val existing = current[response.token].orEmpty()
 
-            val index = existing.indexOfFirst { it.username.equals(response.username, ignoreCase = true) }
+            val index = existing.indexOfFirst {
+                it.username.equals(response.username, ignoreCase = true)
+            }
 
-            if (index == -1) { current + (response.token to (existing + response)) } else {
+            if (index == -1) {
+                current + (response.token to (existing + response))
+            } else {
                 val previous = existing[index]
-                val merged = previous.copy(
-                    files = (previous.files + response.files).distinctBy {it.path.lowercase()},
-                    privateFiles = (previous.privateFiles + response.privateFiles).distinctBy { it.path.lowercase() }
-                )
+                val merged =
+                    previous.copy(
+                        files =
+                            (previous.files + response.files).distinctBy { it.path.lowercase() },
+                        privateFiles =
+                            (previous.privateFiles + response.privateFiles).distinctBy {
+                                it.path.lowercase()
+                            },
+                    )
 
                 current + (response.token to existing.toMutableList().apply { set(index, merged) })
             }

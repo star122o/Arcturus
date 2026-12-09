@@ -1,5 +1,10 @@
 package network
 
+import java.io.Closeable
+import java.io.InputStream
+import java.io.OutputStream
+import java.net.Socket
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Mutex
@@ -15,39 +20,37 @@ import protocol.peer.TransferRequest
 import protocol.peer.TransferResponse
 import protocol.peer.UploadDenied
 import protocol.peer.UploadFailed
-import share.SharedFile
-import java.io.Closeable
-import java.io.InputStream
-import java.io.OutputStream
-import java.net.Socket
-import java.util.concurrent.atomic.AtomicBoolean
 
 class PeerConnection(
     val socket: Socket,
     val input: InputStream,
     val output: OutputStream,
     val username: String,
-    private val onSharedFileListRequest: suspend () -> SharedFileListResponse
-): Closeable {
+    private val onSharedFileListRequest: suspend () -> SharedFileListResponse,
+) : Closeable {
     private val closed = AtomicBoolean(false)
     private val writeMutex = Mutex()
 
-    private val registry = MessageRegistry(
-        FileSearchResult.Companion.Decoder,
-        SharedFileListRequest.Decoder,
-        SharedFileListResponse.Decoder,
-        TransferRequest.Decoder,
-        TransferResponse.Decoder,
-        QueueUpload.Decoder,
-        UploadDenied.Decoder,
-        UploadFailed.Decoder,
-        codeWidth = CodeWidth.INT
-    )
+    private val registry =
+        MessageRegistry(
+            FileSearchResult.Companion.Decoder,
+            SharedFileListRequest.Decoder,
+            SharedFileListResponse.Decoder,
+            TransferRequest.Decoder,
+            TransferResponse.Decoder,
+            QueueUpload.Decoder,
+            UploadDenied.Decoder,
+            UploadFailed.Decoder,
+            codeWidth = CodeWidth.INT,
+        )
 
-    val isClosed: Boolean get() = closed.get() || socket.isClosed
+    val isClosed: Boolean
+        get() = closed.get() || socket.isClosed
 
     suspend fun send(message: OutgoingMessage) {
-        require(message.codeWidth == CodeWidth.INT) { "Peer connections require four-byte message codes" }
+        require(message.codeWidth == CodeWidth.INT) {
+            "Peer connections require four-byte message codes"
+        }
         check(!isClosed) { "Connection to $username is closed" }
         output.writeFrame(message, writeMutex)
     }

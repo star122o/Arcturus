@@ -1,6 +1,13 @@
 package network
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
@@ -9,13 +16,6 @@ import protocol.peer.PeerConnectionType
 import protocol.peer.PeerInit
 import protocol.peer.PierceFirewall
 import protocol.peer.peerHandshakeRegistry
-import java.io.IOException
-import java.io.InputStream
-import java.io.OutputStream
-import java.net.InetSocketAddress
-import java.net.ServerSocket
-import java.net.Socket
-import java.util.concurrent.ConcurrentHashMap
 
 private val logger = KotlinLogging.logger {}
 
@@ -23,17 +23,17 @@ sealed interface Handshake {
     data class Direct(
         val username: String,
         val type: PeerConnectionType,
-        val token: Int
-    ): Handshake
+        val token: Int,
+    ) : Handshake
 
-    data class Indirect (val token: Int): Handshake
+    data class Indirect(val token: Int) : Handshake
 }
 
 class IncomingPeer(
     val socket: Socket,
     val input: InputStream,
     val output: OutputStream,
-    val handshake: Handshake
+    val handshake: Handshake,
 ) {
     val remoteAddress: String = socket.inetAddress.hostAddress
 }
@@ -42,15 +42,15 @@ class PeerListener(
     private val bindHost: String,
     private val port: Int,
     parentScope: CoroutineScope,
-    private val handshakeTimeout: Int = 10_000 // ms
+    private val handshakeTimeout: Int = 10_000, // ms
 ) {
-    private val scope = CoroutineScope(SupervisorJob(parentScope.coroutineContext[Job]) + Dispatchers.IO)
+    private val scope =
+        CoroutineScope(SupervisorJob(parentScope.coroutineContext[Job]) + Dispatchers.IO)
     private val incoming = Channel<IncomingPeer>(capacity = 64)
     val connections: ReceiveChannel<IncomingPeer> = incoming
     private val handshakingSockets = ConcurrentHashMap.newKeySet<Socket>()
 
-    @Volatile
-    private var serverSocket: ServerSocket? = null
+    @Volatile private var serverSocket: ServerSocket? = null
 
     val boundPort: Int
         get() = checkNotNull(serverSocket) { "Listener has not been started" }.localPort
@@ -90,16 +90,17 @@ class PeerListener(
 
     private suspend fun acceptLoop(server: ServerSocket) {
         while (currentCoroutineContext().isActive) {
-            val socket = try {
-                withContext(Dispatchers.IO) {
-                    server.accept()
+            val socket =
+                try {
+                    withContext(Dispatchers.IO) {
+                        server.accept()
+                    }
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    if (server.isClosed) return
+                    logger.error(e) { "Failed to accept connection." }
+                    continue
                 }
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e
-                if (server.isClosed) return
-                logger.error(e) { "Failed to accept connection." }
-                continue
-            }
             handshakingSockets.add(socket)
             scope.launch { handleSocket(socket) }
         }
@@ -118,7 +119,9 @@ class PeerListener(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            logger.debug(e) { "Failed to accept incoming connection from ${socket.inetAddress}: ${e.message}" }
+            logger.debug(e) {
+                "Failed to accept incoming connection from ${socket.inetAddress}: ${e.message}"
+            }
         } finally {
             handshakingSockets.remove(socket)
 
@@ -131,27 +134,35 @@ class PeerListener(
     private suspend fun performHandshake(socket: Socket): IncomingPeer {
         socket.tcpNoDelay = true
         socket.soTimeout = handshakeTimeout
-        val input = withContext(Dispatchers.IO) {
-            socket.getInputStream()
-        }
-        val output = withContext(Dispatchers.IO) {
-            socket.getOutputStream()
-        }
-        val frame = input.readFrame() ?: throw IOException("Peer closed before handshake")
-        val message = try {
-            peerHandshakeRegistry.dispatch(frame)
-        } catch (e: MessageDecodeException) {
-            throw IOException("Peer handshake failed", e)
-        }
-
-        val handshake = when (message) {
-            is PierceFirewall -> Handshake.Indirect(message.token)
-            is PeerInit -> {
-                val type = PeerConnectionType.fromWire(message.connectionType) ?: throw IOException("Unknown connection type '${message.connectionType}' from '${message.username}'")
-                Handshake.Direct(message.username, type, message.token)
+        val input =
+            withContext(Dispatchers.IO) {
+                socket.getInputStream()
             }
-            else -> throw IOException("Unexpected first message received: $message")
-        }
+        val output =
+            withContext(Dispatchers.IO) {
+                socket.getOutputStream()
+            }
+        val frame = input.readFrame() ?: throw IOException("Peer closed before handshake")
+        val message =
+            try {
+                peerHandshakeRegistry.dispatch(frame)
+            } catch (e: MessageDecodeException) {
+                throw IOException("Peer handshake failed", e)
+            }
+
+        val handshake =
+            when (message) {
+                is PierceFirewall -> Handshake.Indirect(message.token)
+                is PeerInit -> {
+                    val type =
+                        PeerConnectionType.fromWire(message.connectionType)
+                            ?: throw IOException(
+                                "Unknown connection type '${message.connectionType}' from '${message.username}'",
+                            )
+                    Handshake.Direct(message.username, type, message.token)
+                }
+                else -> throw IOException("Unexpected first message received: $message")
+            }
 
         socket.soTimeout = 0
         return IncomingPeer(socket, input, output, handshake)

@@ -11,7 +11,7 @@ data class DistributedSearch(
     val username: String,
     val token: Int,
     val query: String,
-): DistributedMessages {
+) : DistributedMessages {
     override fun encode(): ByteArray {
         val writer = ByteWriter()
 
@@ -30,13 +30,13 @@ data class DistributedSearch(
             return DistributedSearch(
                 username = reader.readString(),
                 token = reader.readInt(),
-                query = reader.readString()
+                query = reader.readString(),
             )
         }
     }
 }
 
-data class DistributedBranchLevel(val level: Int): DistributedMessages {
+data class DistributedBranchLevel(val level: Int) : DistributedMessages {
     override fun encode(): ByteArray {
         val writer = ByteWriter()
         writer.writeInt(level)
@@ -52,7 +52,7 @@ data class DistributedBranchLevel(val level: Int): DistributedMessages {
 
 data class DistributedBranchRoot(
     val username: String,
-): DistributedMessages {
+) : DistributedMessages {
     override fun encode(): ByteArray {
         val writer = ByteWriter()
         writer.writeString(username)
@@ -60,6 +60,7 @@ data class DistributedBranchRoot(
     }
 
     companion object {
-        fun decode(reader: ByteReader): DistributedBranchRoot = DistributedBranchRoot(reader.readString())
+        fun decode(reader: ByteReader): DistributedBranchRoot =
+            DistributedBranchRoot(reader.readString())
     }
 }

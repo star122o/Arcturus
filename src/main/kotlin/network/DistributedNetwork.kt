@@ -2,6 +2,12 @@ package network
 
 import config.DistributionConfig
 import io.github.oshai.kotlinlogging.KotlinLogging
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.security.SecureRandom
+import java.util.concurrent.CancellationException
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
@@ -13,12 +19,6 @@ import protocol.distributed.DistributedSearch
 import protocol.peer.PeerConnectionType
 import protocol.peer.PeerInit
 import protocol.server.*
-import java.net.InetSocketAddress
-import java.net.Socket
-import java.security.SecureRandom
-import java.util.concurrent.CancellationException
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicBoolean
 
 private val logger = KotlinLogging.logger {}
 
@@ -34,23 +34,27 @@ class DistributedNetwork(
     private val serverSession: ServerSession,
     private val incomingPeers: ReceiveChannel<IncomingPeer>,
     private val config: DistributionConfig,
-    parentScope: CoroutineScope
+    parentScope: CoroutineScope,
 ) {
     sealed interface Event {
         data object RequestParent : Event
+
         data class PossibleParents(val candidates: List<ParentCandidate>) : Event
+
         data class Incoming(val peer: IncomingPeer) : Event
+
         data class CandidateConnected(
             val peer: DistributedPeer,
             val connection: DistributedConnection,
         ) : Event
 
         data class CandidateFailed(val peer: DistributedPeer) : Event
+
         data class PeerMessage(
             val peer: DistributedPeer,
             val connection: DistributedConnection,
             val code: Int,
-            val payload: ByteArray
+            val payload: ByteArray,
         ) : Event {
             override fun equals(other: Any?): Boolean {
                 if (this === other) return true
@@ -77,7 +81,7 @@ class DistributedNetwork(
 
         data class PeerDisconnected(
             val peer: DistributedPeer,
-            val connection: DistributedConnection
+            val connection: DistributedConnection,
         ) : Event
 
         data class Embedded(val message: EmbeddedMessage) : Event
@@ -86,7 +90,7 @@ class DistributedNetwork(
 
         data class LocalSearch(
             val query: String,
-            val token: Int
+            val token: Int,
         ) : Event
     }
 
@@ -94,10 +98,11 @@ class DistributedNetwork(
         PARENT,
         CHILD,
         SERVER_NOTIFICATION,
-        EMBEDDED
+        EMBEDDED,
     }
 
-    private val scope = CoroutineScope(SupervisorJob(parentScope.coroutineContext[Job]) + Dispatchers.IO)
+    private val scope =
+        CoroutineScope(SupervisorJob(parentScope.coroutineContext[Job]) + Dispatchers.IO)
     private val events = Channel<Event>(Channel.UNLIMITED)
     private val router = DistributedSearchRouter()
     private val started = AtomicBoolean(false)
@@ -162,14 +167,14 @@ class DistributedNetwork(
                     username = search.username,
                     token = search.token,
                     query = search.query,
-                )
-            )
+                ),
+            ),
         )
     }
 
     fun search(
         query: String,
-        token: Int = nextNonZeroToken()
+        token: Int = nextNonZeroToken(),
     ): Int {
         require(token != 0) { "Distributed search token must be non-zero" }
 
@@ -189,7 +194,10 @@ class DistributedNetwork(
             is Event.CandidateConnected -> {
                 val key = event.peer.username.lowercase()
                 if (
-                    potentialParents[key] === event.peer && event.peer.role == DistributedPeerRole.POTENTIAL_PARENT && parent == null && !serverIsParentRoot
+                    potentialParents[key] === event.peer &&
+                        event.peer.role == DistributedPeerRole.POTENTIAL_PARENT &&
+                        parent == null &&
+                        !serverIsParentRoot
                 ) {
                     event.peer.connection = event.connection
 
@@ -216,14 +224,14 @@ class DistributedNetwork(
                     event.peer,
                     event.connection,
                     event.code,
-                    event.payload
+                    event.payload,
                 )
             }
 
             is Event.PeerDisconnected -> {
                 handlePeerDisconnected(
                     event.peer,
-                    event.connection
+                    event.connection,
                 )
             }
 
@@ -238,7 +246,7 @@ class DistributedNetwork(
             is Event.LocalSearch -> {
                 handleLocalSearch(
                     event.query,
-                    event.token
+                    event.token,
                 )
             }
         }
@@ -249,15 +257,21 @@ class DistributedNetwork(
 
         for (candidate in candidates) {
             val key = candidate.username.lowercase()
-            if (key == username.lowercase() || potentialParents.containsKey(key) || children.containsKey(key)) continue
+            if (
+                key == username.lowercase() ||
+                    potentialParents.containsKey(key) ||
+                    children.containsKey(key)
+            )
+                continue
             if (candidate.port !in 1..65535 || candidate.ipAddress.isBlank()) continue
 
-            val peer = DistributedPeer(
-                username = candidate.username,
-                ipAddress = InetSocketAddress(candidate.ipAddress, candidate.port),
-                role = DistributedPeerRole.POTENTIAL_PARENT,
-                token = nextNonZeroToken()
-            )
+            val peer =
+                DistributedPeer(
+                    username = candidate.username,
+                    ipAddress = InetSocketAddress(candidate.ipAddress, candidate.port),
+                    role = DistributedPeerRole.POTENTIAL_PARENT,
+                    token = nextNonZeroToken(),
+                )
 
             potentialParents[key] = peer
 
@@ -273,27 +287,30 @@ class DistributedNetwork(
             var handedOff = false
 
             try {
-                val connected = withContext(Dispatchers.IO) {
-                    socket.tcpNoDelay = true
-                    socket.soTimeout = CANDIDATE_READ_TIMEOUT_TIME
+                val connected =
+                    withContext(Dispatchers.IO) {
+                        socket.tcpNoDelay = true
+                        socket.soTimeout = CANDIDATE_READ_TIMEOUT_TIME
 
-                    socket.connect(
-                        candidate.ipAddress,
-                        CONNECT_TIMEOUT_TIME
-                    )
+                        socket.connect(
+                            candidate.ipAddress,
+                            CONNECT_TIMEOUT_TIME,
+                        )
 
-                    DistributedConnection(
-                        socket = socket,
-                        input = socket.getInputStream(),
-                        output = socket.getOutputStream(),
-                        username = candidate.username,
-                    )
-                }
+                        DistributedConnection(
+                            socket = socket,
+                            input = socket.getInputStream(),
+                            output = socket.getOutputStream(),
+                            username = candidate.username,
+                        )
+                    }
 
                 connection = connected
                 activeConnections.add(connection)
 
-                connected.send(PeerInit(username, PeerConnectionType.DISTRIBUTED.wire, candidate.token))
+                connected.send(
+                    PeerInit(username, PeerConnectionType.DISTRIBUTED.wire, candidate.token),
+                )
 
                 events.send(Event.CandidateConnected(candidate, connected))
 
@@ -320,7 +337,7 @@ class DistributedNetwork(
 
     private fun startPeerReadLoop(
         peer: DistributedPeer,
-        connection: DistributedConnection
+        connection: DistributedConnection,
     ) {
         scope.launch {
             try {
@@ -344,8 +361,9 @@ class DistributedNetwork(
         val handshake = incomingPeer.handshake
 
         if (handshake !is Handshake.Direct || handshake.type != PeerConnectionType.DISTRIBUTED) {
-            // preserves the existing D connection handling while routing P, F, and indirect connections to PeerNetwork
-//            runCatching { incomingPeer.socket.close() }
+            // preserves the existing D connection handling while routing P, F, and indirect
+            // connections to PeerNetwork
+            //            runCatching { incomingPeer.socket.close() }
             serverSession.onIncomingPeer(incomingPeer)
             return
         }
@@ -367,7 +385,12 @@ class DistributedNetwork(
 
         val peer = DistributedPeer(peerUsername, peerAddress, DistributedPeerRole.CHILD)
         val connection =
-            DistributedConnection(incomingPeer.socket, incomingPeer.input, incomingPeer.output, peerUsername)
+            DistributedConnection(
+                incomingPeer.socket,
+                incomingPeer.input,
+                incomingPeer.output,
+                peerUsername,
+            )
 
         peer.connection = connection
         activeConnections.add(connection)
@@ -384,11 +407,16 @@ class DistributedNetwork(
     private suspend fun onParentSearch(
         peer: DistributedPeer,
         search: DistributedSearch,
-        rawPayload: ByteArray
+        rawPayload: ByteArray,
     ) {
         val key = peer.username.lowercase()
 
-        if (potentialParents[key] !== peer || peer.role != DistributedPeerRole.POTENTIAL_PARENT || peer.connection == null) return
+        if (
+            potentialParents[key] !== peer ||
+                peer.role != DistributedPeerRole.POTENTIAL_PARENT ||
+                peer.connection == null
+        )
+            return
 
         peer.pendingSearch = SearchRequest(search.username, search.token, search.query)
 
@@ -400,7 +428,14 @@ class DistributedNetwork(
     private suspend fun tryAdoptParent(peer: DistributedPeer) {
         val key = peer.username.lowercase()
 
-        if (parent != null || serverIsParentRoot || potentialParents[key] !== peer || peer.role != DistributedPeerRole.POTENTIAL_PARENT || peer.connection == null) return
+        if (
+            parent != null ||
+                serverIsParentRoot ||
+                potentialParents[key] !== peer ||
+                peer.role != DistributedPeerRole.POTENTIAL_PARENT ||
+                peer.connection == null
+        )
+            return
 
         val remoteLevel = peer.branchLevel ?: return
         if (remoteLevel == Int.MAX_VALUE) return
@@ -414,7 +449,11 @@ class DistributedNetwork(
         processSearch(pendingSearch, rawPayload, SearchOrigin.PARENT)
     }
 
-    private suspend fun adoptParent(peer: DistributedPeer, newBranchLevel: Int, newBranchRoot: String) {
+    private suspend fun adoptParent(
+        peer: DistributedPeer,
+        newBranchLevel: Int,
+        newBranchRoot: String,
+    ) {
         parent = peer
 
         peer.role = DistributedPeerRole.PARENT
@@ -436,7 +475,9 @@ class DistributedNetwork(
             loser.connection = null
         }
 
-        logger.info { "Adopted ${peer.username} as parent at level $branchLevel (root $branchRoot)" }
+        logger.info {
+            "Adopted ${peer.username} as parent at level $branchLevel (root $branchRoot)"
+        }
 
         publishServerState(noParent = false)
         broadcastBranchInformation()
@@ -446,31 +487,34 @@ class DistributedNetwork(
         peer: DistributedPeer,
         connection: DistributedConnection,
         code: Int,
-        payload: ByteArray
+        payload: ByteArray,
     ) {
         val key = peer.username.lowercase()
 
         when {
-            potentialParents[key] === peer && peer.connection === connection -> handleCandidateMessage(
-                peer,
-                code,
-                payload
-            )
+            potentialParents[key] === peer && peer.connection === connection ->
+                handleCandidateMessage(
+                    peer,
+                    code,
+                    payload,
+                )
 
             parent === peer && peer.connection === connection -> handleParentMessage(code, payload)
-            children[key] === peer && peer.connection === connection -> handleChildMessage(peer, code, payload)
+            children[key] === peer && peer.connection === connection ->
+                handleChildMessage(peer, code, payload)
         }
     }
 
     private suspend fun handleCandidateMessage(
         peer: DistributedPeer,
         code: Int,
-        payload: ByteArray
+        payload: ByteArray,
     ) {
         when (code) {
             DISTRIBUTED_BRANCH_LEVEL_CODE -> {
                 val level =
-                    runCatching { DistributedBranchLevel.decode(ByteReader(payload)).level }.getOrNull() ?: return
+                    runCatching { DistributedBranchLevel.decode(ByteReader(payload)).level }
+                        .getOrNull() ?: return
                 if (level < 0) return
 
                 peer.branchLevel = level
@@ -478,17 +522,21 @@ class DistributedNetwork(
             }
 
             DISTRIBUTED_BRANCH_ROOT_CODE -> {
-                val root = runCatching { DistributedBranchRoot.decode(ByteReader(payload)).username }.getOrNull()
-                    ?.takeIf { it.isNotBlank() } ?: return
+                val root =
+                    runCatching { DistributedBranchRoot.decode(ByteReader(payload)).username }
+                        .getOrNull()
+                        ?.takeIf { it.isNotBlank() } ?: return
 
                 peer.branchRoot = root
                 tryAdoptParent(peer)
             }
 
             DISTRIBUTED_SEARCH_CODE -> {
-                val search = runCatching {
-                    DistributedSearch.decode(ByteReader(payload))
-                }.getOrNull() ?: return
+                val search =
+                    runCatching {
+                        DistributedSearch.decode(ByteReader(payload))
+                    }
+                        .getOrNull() ?: return
 
                 onParentSearch(peer, search, payload)
             }
@@ -498,16 +546,21 @@ class DistributedNetwork(
     private suspend fun handleParentMessage(code: Int, payload: ByteArray) {
         when (code) {
             DISTRIBUTED_SEARCH_CODE -> {
-                val search = runCatching { DistributedSearch.decode(ByteReader(payload)) }.getOrNull() ?: return
+                val search =
+                    runCatching { DistributedSearch.decode(ByteReader(payload)) }.getOrNull()
+                        ?: return
 
                 processSearch(
-                    SearchRequest(search.username, search.token, search.query), payload, SearchOrigin.PARENT
+                    SearchRequest(search.username, search.token, search.query),
+                    payload,
+                    SearchOrigin.PARENT,
                 )
             }
 
             DISTRIBUTED_BRANCH_LEVEL_CODE -> {
                 val level =
-                    runCatching { DistributedBranchLevel.decode(ByteReader(payload)).level }.getOrNull() ?: return
+                    runCatching { DistributedBranchLevel.decode(ByteReader(payload)).level }
+                        .getOrNull() ?: return
 
                 if (level < 0 || level == Int.MAX_VALUE) return
 
@@ -518,8 +571,10 @@ class DistributedNetwork(
             }
 
             DISTRIBUTED_BRANCH_ROOT_CODE -> {
-                val root = runCatching { DistributedBranchRoot.decode(ByteReader(payload)).username }.getOrNull()
-                    ?.takeIf { it.isNotBlank() } ?: return
+                val root =
+                    runCatching { DistributedBranchRoot.decode(ByteReader(payload)).username }
+                        .getOrNull()
+                        ?.takeIf { it.isNotBlank() } ?: return
 
                 branchRoot = root
 
@@ -531,26 +586,30 @@ class DistributedNetwork(
 
     private suspend fun handleChildMessage(peer: DistributedPeer, code: Int, payload: ByteArray) {
         if (code != DISTRIBUTED_SEARCH_CODE) return
-        val search = runCatching { DistributedSearch.decode(ByteReader(payload)) }.getOrNull() ?: return
+        val search =
+            runCatching { DistributedSearch.decode(ByteReader(payload)) }.getOrNull() ?: return
 
         processSearch(
-            SearchRequest(search.username, search.token, search.query), payload, SearchOrigin.CHILD, peer
+            SearchRequest(search.username, search.token, search.query),
+            payload,
+            SearchOrigin.CHILD,
+            peer,
         )
     }
 
     private suspend fun handleLocalSearch(query: String, token: Int) {
-//        val search = SearchRequest(username, token, query)
-//        if (!router.receive(search)) return
-//
-//        val payload = DistributedSearch(username, token, query).encode()
-//
-//        val currentParent = parent
-//
-//        if (currentParent != null) {
-//            sendToPeer(currentParent, DISTRIBUTED_SEARCH_CODE, payload)
-//        } else if (serverIsParentRoot) {
-//            forwardToChildren(payload)
-//        }
+        //        val search = SearchRequest(username, token, query)
+        //        if (!router.receive(search)) return
+        //
+        //        val payload = DistributedSearch(username, token, query).encode()
+        //
+        //        val currentParent = parent
+        //
+        //        if (currentParent != null) {
+        //            sendToPeer(currentParent, DISTRIBUTED_SEARCH_CODE, payload)
+        //        } else if (serverIsParentRoot) {
+        //            forwardToChildren(payload)
+        //        }
 
         serverSession.send(FileSearch.Request(token = token, query = query))
     }
@@ -558,17 +617,17 @@ class DistributedNetwork(
     private suspend fun handleServerSearch(search: SearchRequest) {
         if (search.username.equals(username, ignoreCase = true)) return
 
-//        val payload = DistributedSearch(
-//            username = search.username,
-//            token = search.token,
-//            query = search.query,
-//        ).encode()
-//
-//        processSearch(
-//            search = search,
-//            rawPayload = payload,
-//            origin = SearchOrigin.SERVER_NOTIFICATION
-//        )
+        //        val payload = DistributedSearch(
+        //            username = search.username,
+        //            token = search.token,
+        //            query = search.query,
+        //        ).encode()
+        //
+        //        processSearch(
+        //            search = search,
+        //            rawPayload = payload,
+        //            origin = SearchOrigin.SERVER_NOTIFICATION
+        //        )
 
         router.receive(search)
     }
@@ -577,12 +636,13 @@ class DistributedNetwork(
         search: SearchRequest,
         rawPayload: ByteArray,
         origin: SearchOrigin,
-        sourcePeer: DistributedPeer? = null
+        sourcePeer: DistributedPeer? = null,
     ) {
         if (!router.receive(search)) return
 
         when (origin) {
-            SearchOrigin.PARENT, SearchOrigin.EMBEDDED -> {
+            SearchOrigin.PARENT,
+            SearchOrigin.EMBEDDED -> {
                 forwardToChildren(rawPayload)
             }
 
@@ -603,7 +663,9 @@ class DistributedNetwork(
     private suspend fun handleEmbeddedMessage(message: EmbeddedMessage) {
         if (message.distributedCode != DISTRIBUTED_SEARCH_CODE) return
 
-        val search = runCatching { DistributedSearch.decode(ByteReader(message.payload)) }.getOrNull() ?: return
+        val search =
+            runCatching { DistributedSearch.decode(ByteReader(message.payload)) }.getOrNull()
+                ?: return
 
         parent?.connection?.close()
         parent = null
@@ -618,7 +680,9 @@ class DistributedNetwork(
         broadcastBranchInformation()
 
         processSearch(
-            SearchRequest(search.username, search.token, search.query), message.payload, SearchOrigin.EMBEDDED
+            SearchRequest(search.username, search.token, search.query),
+            message.payload,
+            SearchOrigin.EMBEDDED,
         )
     }
 
@@ -626,7 +690,13 @@ class DistributedNetwork(
         val key = peer.username.lowercase()
 
         if (
-            key == username.lowercase() || potentialParents.containsKey(key) || parent?.username?.equals(peer.username, ignoreCase = true) == true || children.containsKey(key) || (parent == null && !serverIsParentRoot) || !config.acceptChildren || children.size.toUInt() >= config.maxChildren
+            key == username.lowercase() ||
+                potentialParents.containsKey(key) ||
+                parent?.username?.equals(peer.username, ignoreCase = true) == true ||
+                children.containsKey(key) ||
+                (parent == null && !serverIsParentRoot) ||
+                !config.acceptChildren ||
+                children.size.toUInt() >= config.maxChildren
         ) {
             if (parent != null || serverIsParentRoot) {
                 publishAcceptChildren()
@@ -638,17 +708,26 @@ class DistributedNetwork(
         children[key] = peer
         peer.role = DistributedPeerRole.CHILD
 
-        sendToPeer(peer, DISTRIBUTED_BRANCH_LEVEL_CODE, DistributedBranchLevel(branchLevel).encode())
+        sendToPeer(
+            peer,
+            DISTRIBUTED_BRANCH_LEVEL_CODE,
+            DistributedBranchLevel(branchLevel).encode(),
+        )
         sendToPeer(peer, DISTRIBUTED_BRANCH_ROOT_CODE, DistributedBranchRoot(branchRoot).encode())
 
         if (!canAcceptChildren()) publishAcceptChildren()
 
-        logger.debug { "Accepted distributed child ${peer.username} (${children.size}/${config.maxChildren}" }
+        logger.debug {
+            "Accepted distributed child ${peer.username} (${children.size}/${config.maxChildren}"
+        }
 
         return true
     }
 
-    private suspend fun handlePeerDisconnected(peer: DistributedPeer, connection: DistributedConnection) {
+    private suspend fun handlePeerDisconnected(
+        peer: DistributedPeer,
+        connection: DistributedConnection,
+    ) {
         connection.close()
 
         val key = peer.username.lowercase()
@@ -675,7 +754,10 @@ class DistributedNetwork(
             return
         }
 
-        if (potentialParents[key] === peer && (peer.connection == null || peer.connection === connection)) {
+        if (
+            potentialParents[key] === peer &&
+                (peer.connection == null || peer.connection === connection)
+        ) {
             potentialParents.remove(key)
             peer.connection = null
         }
@@ -707,8 +789,16 @@ class DistributedNetwork(
         val snapshot = children.values.toList()
 
         for (child in snapshot) {
-            sendToPeer(child, DISTRIBUTED_BRANCH_ROOT_CODE, DistributedBranchRoot(branchRoot).encode())
-            sendToPeer(child, DISTRIBUTED_BRANCH_LEVEL_CODE, DistributedBranchLevel(branchLevel).encode())
+            sendToPeer(
+                child,
+                DISTRIBUTED_BRANCH_ROOT_CODE,
+                DistributedBranchRoot(branchRoot).encode(),
+            )
+            sendToPeer(
+                child,
+                DISTRIBUTED_BRANCH_LEVEL_CODE,
+                DistributedBranchLevel(branchLevel).encode(),
+            )
         }
     }
 
@@ -716,7 +806,10 @@ class DistributedNetwork(
         val snapshot = children.values.toList()
 
         for (child in snapshot) {
-            if (excludeUsername != null && child.username.equals(excludeUsername, ignoreCase = true)) continue
+            if (
+                excludeUsername != null && child.username.equals(excludeUsername, ignoreCase = true)
+            )
+                continue
 
             sendToPeer(child, DISTRIBUTED_SEARCH_CODE, rawPayload)
         }
@@ -725,7 +818,7 @@ class DistributedNetwork(
     private suspend fun sendToPeer(
         peer: DistributedPeer,
         code: Int,
-        payload: ByteArray
+        payload: ByteArray,
     ) {
         val connection = peer.connection ?: return
 
@@ -743,7 +836,9 @@ class DistributedNetwork(
     }
 
     private fun canAcceptChildren(): Boolean {
-        return config.acceptChildren && (parent != null || serverIsParentRoot) && children.size.toUInt() < config.maxChildren
+        return config.acceptChildren &&
+            (parent != null || serverIsParentRoot) &&
+            children.size.toUInt() < config.maxChildren
     }
 
     private suspend fun publishAcceptChildren() {

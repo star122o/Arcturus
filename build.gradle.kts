@@ -2,6 +2,9 @@ plugins {
     kotlin("jvm") version "2.4.21"
     kotlin("plugin.serialization") version "2.4.21"
     id("com.gradleup.shadow") version "9.6.1"
+    id("com.palantir.java-format") version "2.103.0"
+    id("com.diffplug.spotless") version "8.12.0"
+    id("com.palantir.java-format-spotless") version "2.103.0"
 }
 
 group = "dev.star122o.Arcturus"
@@ -20,6 +23,12 @@ dependencies {
 
 kotlin {
     jvmToolchain(25)
+}
+
+spotless {
+    kotlin {
+        ktfmt().kotlinlangStyle()
+    }
 }
 
 tasks.shadowJar {

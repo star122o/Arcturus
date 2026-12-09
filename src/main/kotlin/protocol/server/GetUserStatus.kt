@@ -11,6 +11,7 @@ private const val CODE = 7
 object GetUserStatus {
     data class Request(val username: String) : OutgoingMessage {
         override val code: Int = CODE
+
         override fun write(writer: ByteWriter) {
             writer.writeString(username)
         }
@@ -19,8 +20,7 @@ object GetUserStatus {
     enum class Status(val rawValue: Int) {
         OFFLINE(0),
         AWAY(1),
-        ONLINE(2),
-        ;
+        ONLINE(2);
 
         companion object {
             fun fromRaw(code: Int): Status {
@@ -41,6 +41,7 @@ object GetUserStatus {
 
     object Decoder : MessageDecoder<Response> {
         override val code: Int = CODE
+
         override fun decode(reader: ByteReader): Response {
             val username = reader.readString()
             val status = Status.fromRaw(reader.readInt())

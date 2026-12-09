@@ -2,6 +2,13 @@ package network
 
 import config.NetworkConfig
 import io.github.oshai.kotlinlogging.KotlinLogging
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -41,20 +48,16 @@ import protocol.server.GetUserStatus
 import protocol.server.LoginRequest
 import protocol.server.LoginResponse
 import protocol.server.PossibleParents
-import java.io.IOException
-import java.io.InputStream
-import java.io.OutputStream
-import java.net.InetSocketAddress
-import java.net.Socket
-import java.util.concurrent.atomic.AtomicReference
-import kotlin.time.Duration.Companion.milliseconds
 
 private val logger = KotlinLogging.logger {}
 
 sealed interface ConnectionState {
     data object Disconnected : ConnectionState
+
     data class Connecting(val host: String, val port: Int) : ConnectionState
+
     data class Connected(val host: String, val port: Int) : ConnectionState
+
     data class LoggedIn(val username: String, val host: String) : ConnectionState
 }
 
@@ -68,7 +71,8 @@ private data class ActiveSocket(
 
 class ServerClient(
     private val defaultConfig: NetworkConfig = NetworkConfig(),
-    private val registry: MessageRegistry = MessageRegistry(
+    private val registry: MessageRegistry =
+        MessageRegistry(
             LoginResponse,
             AddUser.Decoder,
             GetUserStatus.Decoder,
@@ -79,11 +83,11 @@ class ServerClient(
             FileSearch.Decoder,
             GetPeerAddress.Decoder,
             ConnectToPeer.Decoder,
-            codeWidth = CodeWidth.INT
+            codeWidth = CodeWidth.INT,
         ),
     private val connectTimeout: Int = 10_000,
     private val loginTimeout: Long = 15_000L,
-    private val onDecodeError: (MessageDecodeException) -> Unit = { }
+    private val onDecodeError: (MessageDecodeException) -> Unit = {},
 ) {
     private val _connectionState = MutableStateFlow<ConnectionState>(ConnectionState.Disconnected)
     val connectionState: StateFlow<ConnectionState> = _connectionState.asStateFlow()
@@ -125,12 +129,13 @@ class ServerClient(
         try {
             while (currentCoroutineContext().isActive) {
                 val payload = session.input.readFrame() ?: break
-                val message = try {
-                    registry.dispatch(payload)
-                } catch (e: MessageDecodeException) {
-                    onDecodeError(e)
-                    continue
-                }
+                val message =
+                    try {
+                        registry.dispatch(payload)
+                    } catch (e: MessageDecodeException) {
+                        onDecodeError(e)
+                        continue
+                    }
                 _messages.emit(message)
             }
         } catch (_: Exception) {
@@ -145,12 +150,13 @@ class ServerClient(
         port: Int = defaultConfig.networkPort,
     ) {
         closeCurrentSocket()
-        val scope = synchronized(scopeLock) {
-            if (!clientScope.isActive) {
-                clientScope = createScope()
+        val scope =
+            synchronized(scopeLock) {
+                if (!clientScope.isActive) {
+                    clientScope = createScope()
+                }
+                clientScope
             }
-            clientScope
-        }
 
         _connectionState.value = ConnectionState.Connecting(host, port)
         logger.info { "Connecting to $host:$port" }
@@ -158,11 +164,12 @@ class ServerClient(
         val socket = Socket()
         var session: ActiveSocket? = null
         try {
-            val (input, output) = withContext(Dispatchers.IO) {
-                socket.tcpNoDelay = true
-                socket.connect(InetSocketAddress(host, port), connectTimeout)
-                socket.getInputStream() to socket.getOutputStream()
-            }
+            val (input, output) =
+                withContext(Dispatchers.IO) {
+                    socket.tcpNoDelay = true
+                    socket.connect(InetSocketAddress(host, port), connectTimeout)
+                    socket.getInputStream() to socket.getOutputStream()
+                }
 
             val createdSession = ActiveSocket(socket, input, output, host, port)
             session = createdSession
@@ -207,19 +214,21 @@ class ServerClient(
         logger.info { "Logging in as $username..." }
 
         return withTimeout(loginTimeout.milliseconds) {
-            val deferredResponse = async(start = CoroutineStart.UNDISPATCHED) {
-                messages.filterIsInstance<LoginResponse>().first()
-            }
+            val deferredResponse =
+                async(start = CoroutineStart.UNDISPATCHED) {
+                    messages.filterIsInstance<LoginResponse>().first()
+                }
 
             try {
                 send(LoginRequest(username = username, password = password))
                 val response = deferredResponse.await()
 
                 if (response is LoginResponse.Success && activeSocket.get() === session) {
-                    _connectionState.value = ConnectionState.LoggedIn(
-                        username = username,
-                        host = response.ipAddress
-                    )
+                    _connectionState.value =
+                        ConnectionState.LoggedIn(
+                            username = username,
+                            host = response.ipAddress,
+                        )
 
                     logger.info { "Successfully logged in." }
                 }

@@ -7,6 +7,7 @@ private const val CODE = 5
 object AddUser {
     data class Request(val username: String) : OutgoingMessage {
         override val code: Int = CODE
+
         override fun write(writer: ByteWriter) {
             writer.writeString(username)
         }
@@ -29,12 +30,13 @@ object AddUser {
         ) : Response
 
         data class NotFound(
-            override val username: String
+            override val username: String,
         ) : Response
     }
 
     object Decoder : MessageDecoder<Response> {
         override val code: Int = CODE
+
         override fun decode(reader: ByteReader): Response {
             val username: String = reader.readString()
             val exists: Boolean = reader.readBoolean()
@@ -52,11 +54,12 @@ object AddUser {
             val files = reader.readInt()
             val dirs = reader.readInt()
 
-            val countryCode = if (status == 1 || status == 2) {
-                reader.readString()
-            } else {
-                ""
-            }
+            val countryCode =
+                if (status == 1 || status == 2) {
+                    reader.readString()
+                } else {
+                    ""
+                }
 
             return Response.Found(
                 username = username,

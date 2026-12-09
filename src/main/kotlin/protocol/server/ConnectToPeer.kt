@@ -12,9 +12,10 @@ object ConnectToPeer {
     data class Request(
         val token: Int,
         val username: String,
-        val connectionType: String
-    ): OutgoingMessage {
+        val connectionType: String,
+    ) : OutgoingMessage {
         override val code: Int = CODE
+
         override fun write(writer: ByteWriter) {
             writer.writeInt(token)
             writer.writeString(username)
@@ -30,12 +31,12 @@ object ConnectToPeer {
         val token: Int,
         val privileged: Boolean,
         val obfuscationType: Int,
-        val obfuscatedPort: Int
-    ): Message {
+        val obfuscatedPort: Int,
+    ) : Message {
         override val code: Int = CODE
     }
 
-    object Decoder: MessageDecoder<Response> {
+    object Decoder : MessageDecoder<Response> {
         override val code: Int = CODE
 
         override fun decode(reader: ByteReader): Response {
@@ -51,7 +52,7 @@ object ConnectToPeer {
                 token = reader.readInt(),
                 privileged = reader.readBoolean(),
                 obfuscationType = reader.readInt(),
-                obfuscatedPort = reader.readInt()
+                obfuscatedPort = reader.readInt(),
             )
         }
 

@@ -3,6 +3,10 @@ package network
 import config.DistributionConfig
 import config.ShareConfig
 import io.github.oshai.kotlinlogging.KotlinLogging
+import java.nio.file.Path
+import java.security.SecureRandom
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -16,10 +20,6 @@ import protocol.OutgoingMessage
 import protocol.peer.FileSearchResult
 import protocol.server.*
 import share.ShareIndex
-import java.nio.file.Path
-import java.security.SecureRandom
-import java.util.concurrent.ConcurrentHashMap
-import kotlin.time.Duration.Companion.milliseconds
 
 private val logger = KotlinLogging.logger {}
 
@@ -33,10 +33,11 @@ data class WatchedUser(
     val files: Int,
     val dirs: Int,
     val countryCode: String,
-    val privileged: Boolean
+    val privileged: Boolean,
 )
 
-class ServerSession private constructor(
+class ServerSession
+private constructor(
     private val client: ServerClient,
     val username: String,
     val publicIp: String,
@@ -44,7 +45,7 @@ class ServerSession private constructor(
     requestedListenPort: Int,
     private val distributionConfig: DistributionConfig,
     private val shareConfig: ShareConfig,
-    private val scope: CoroutineScope
+    private val scope: CoroutineScope,
 ) {
     private val _privilegesRemaining = MutableStateFlow(0)
     val privilegesRemaining: StateFlow<Int> = _privilegesRemaining.asStateFlow()
@@ -64,31 +65,34 @@ class ServerSession private constructor(
 
     private val searchTokenRandom = SecureRandom()
 
-    private val peerAddressWaiters = ConcurrentHashMap<String, CompletableDeferred<GetPeerAddress.Response>>()
+    private val peerAddressWaiters =
+        ConcurrentHashMap<String, CompletableDeferred<GetPeerAddress.Response>>()
 
     private val peerAddressLocks = ConcurrentHashMap<String, Mutex>()
 
-    private val peerNetwork = PeerNetwork(
-        username = username,
-        parentScope = scope,
-        sendServerMessage = { message -> client.send(message) },
-        getPeerAddress = ::getPeerAddress,
-        onSearchResult = searchResultAggregator::add,
-        getSharedFileList = shareIndex::sharedFileList,
-        resolveSharedFile = shareIndex::resolvePublicFile
-    )
+    private val peerNetwork =
+        PeerNetwork(
+            username = username,
+            parentScope = scope,
+            sendServerMessage = { message -> client.send(message) },
+            getPeerAddress = ::getPeerAddress,
+            onSearchResult = searchResultAggregator::add,
+            getSharedFileList = shareIndex::sharedFileList,
+            resolveSharedFile = shareIndex::resolvePublicFile,
+        )
 
     val incomingFilePeers: ReceiveChannel<IncomingPeer> = peerNetwork.incomingFilePeers
 
     val searchResults: StateFlow<Map<Int, List<FileSearchResult>>> = searchResultAggregator.results
 
-    val distributedNetwork = DistributedNetwork(
-        username = username,
-        serverSession = this,
-        incomingPeers = incomingPeers,
-        config = distributionConfig,
-        parentScope = scope
-    )
+    val distributedNetwork =
+        DistributedNetwork(
+            username = username,
+            serverSession = this,
+            incomingPeers = incomingPeers,
+            config = distributionConfig,
+            parentScope = scope,
+        )
 
     init {
         peerListener.start()
@@ -147,7 +151,9 @@ class ServerSession private constructor(
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
-                        logger.error(e) { "Failed to search ${request.query} for ${request.username}" }
+                        logger.error(e) {
+                            "Failed to search ${request.query} for ${request.username}"
+                        }
                     }
                 }
             }
@@ -205,16 +211,17 @@ class ServerSession private constructor(
                 val key = message.username.lowercase()
                 _watchedUsers.update { current ->
                     val existing = current[key]
-                    val updated = WatchedUser(
-                        username = message.username,
-                        status = GetUserStatus.Status.fromRaw(message.status),
-                        averageSpeed = message.averageSpeed,
-                        uploadNumber = message.uploadNumber,
-                        files = message.files,
-                        dirs = message.dirs,
-                        countryCode = message.countryCode,
-                        privileged = existing?.privileged ?: false,
-                    )
+                    val updated =
+                        WatchedUser(
+                            username = message.username,
+                            status = GetUserStatus.Status.fromRaw(message.status),
+                            averageSpeed = message.averageSpeed,
+                            uploadNumber = message.uploadNumber,
+                            files = message.files,
+                            dirs = message.dirs,
+                            countryCode = message.countryCode,
+                            privileged = existing?.privileged ?: false,
+                        )
                     current + (key to updated)
                 }
             }
@@ -225,10 +232,12 @@ class ServerSession private constructor(
         val key = message.username.lowercase()
         _watchedUsers.update { current ->
             val existing = current[key] ?: return@update current
-            current + (key to existing.copy(
-                status = message.status,
-                privileged = message.privileged,
-            ))
+            current +
+                (key to
+                    existing.copy(
+                        status = message.status,
+                        privileged = message.privileged,
+                    ))
         }
     }
 
@@ -236,12 +245,14 @@ class ServerSession private constructor(
         val key = message.username.lowercase()
         _watchedUsers.update { current ->
             val existing = current[key] ?: return@update current
-            current + (key to existing.copy(
-                averageSpeed = message.averageSpeed,
-                uploadNumber = message.uploadNumber,
-                files = message.files,
-                dirs = message.dirs,
-            ))
+            current +
+                (key to
+                    existing.copy(
+                        averageSpeed = message.averageSpeed,
+                        uploadNumber = message.uploadNumber,
+                        files = message.files,
+                        dirs = message.dirs,
+                    ))
         }
     }
 
@@ -306,7 +317,7 @@ class ServerSession private constructor(
         username: String,
         remotePath: String,
         expectedSize: Long,
-        destination: Path
+        destination: Path,
     ): Path {
         return peerNetwork.download(
             peerUsername = username,
@@ -323,9 +334,10 @@ class ServerSession private constructor(
     private suspend fun getPeerAddress(username: String): GetPeerAddress.Response {
         val key = username.lowercase()
 
-        val lock = peerAddressLocks.computeIfAbsent(key) {
-            Mutex()
-        }
+        val lock =
+            peerAddressLocks.computeIfAbsent(key) {
+                Mutex()
+            }
 
         return lock.withLock {
             val deferred = CompletableDeferred<GetPeerAddress.Response>()
@@ -346,8 +358,8 @@ class ServerSession private constructor(
 
     private data class RawServerMessage(
         override val code: Int,
-        private val payload: ByteArray
-    ): OutgoingMessage {
+        private val payload: ByteArray,
+    ) : OutgoingMessage {
         override fun write(writer: ByteWriter) {
             writer.writeBytes(payload)
         }
@@ -369,28 +381,29 @@ class ServerSession private constructor(
             parentScope: CoroutineScope,
             distributionConfig: DistributionConfig,
             shareConfig: ShareConfig = ShareConfig(),
-            bindHost: String = "0.0.0.0"
+            bindHost: String = "0.0.0.0",
         ): ServerSession {
             return when (val response = client.login(username, password)) {
                 is LoginResponse.Error -> throw LoginException(response.reason)
                 is LoginResponse.Success -> {
                     val parentJob = parentScope.coroutineContext[Job]
                     val sessionScope = CoroutineScope(SupervisorJob(parentJob) + Dispatchers.IO)
-                    val session = try {
-                        ServerSession(
-                            client = client,
-                            username = username,
-                            publicIp = response.ipAddress,
-                            bindHost = bindHost,
-                            requestedListenPort = listenPort,
-                            distributionConfig = distributionConfig,
-                            shareConfig = shareConfig,
-                            scope = sessionScope
-                        )
-                    } catch (e: Exception) {
-                        sessionScope.cancel()
-                        throw e
-                    }
+                    val session =
+                        try {
+                            ServerSession(
+                                client = client,
+                                username = username,
+                                publicIp = response.ipAddress,
+                                bindHost = bindHost,
+                                requestedListenPort = listenPort,
+                                distributionConfig = distributionConfig,
+                                shareConfig = shareConfig,
+                                scope = sessionScope,
+                            )
+                        } catch (e: Exception) {
+                            sessionScope.cancel()
+                            throw e
+                        }
 
                     try {
                         session.setListenPort(session.listenPort)

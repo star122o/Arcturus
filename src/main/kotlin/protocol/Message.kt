@@ -2,13 +2,13 @@ package protocol
 
 enum class CodeWidth(val bytes: Int) {
     BYTE(1),
-    INT(4)
+    INT(4),
 }
 
 class MessageDecodeException(
     val code: Int?,
     message: String,
-    cause: Throwable? = null
+    cause: Throwable? = null,
 ) : RuntimeException(message, cause)
 
 interface Message {
@@ -17,7 +17,7 @@ interface Message {
 
 data class UnknownMessage(
     override val code: Int,
-    val payload: ByteArray
+    val payload: ByteArray,
 ) : Message {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -62,7 +62,7 @@ interface OutgoingMessage : Message {
 
 class MessageRegistry(
     decoders: Iterable<MessageDecoder<*>> = emptyList(),
-    val codeWidth: CodeWidth = CodeWidth.INT
+    val codeWidth: CodeWidth = CodeWidth.INT,
 ) {
     private val decoders: Map<Int, MessageDecoder<*>> = buildMap {
         for (decoder in decoders) {
@@ -75,27 +75,31 @@ class MessageRegistry(
 
     constructor(
         vararg decoders: MessageDecoder<*>,
-        codeWidth: CodeWidth = CodeWidth.INT
+        codeWidth: CodeWidth = CodeWidth.INT,
     ) : this(decoders.asList(), codeWidth)
 
     fun dispatch(payload: ByteArray): Message {
         if (payload.size < codeWidth.bytes) {
             throw MessageDecodeException(
                 code = null,
-                message = "Frame payload too short (${payload.size} bytes) for ${codeWidth.bytes}-byte message code"
+                message =
+                    "Frame payload too short (${payload.size} bytes) for ${codeWidth.bytes}-byte message code",
             )
         }
 
         val reader = ByteReader(payload)
-        val code = when (codeWidth) {
-            CodeWidth.BYTE -> reader.readByte()
-            CodeWidth.INT -> reader.readInt()
-        }
+        val code =
+            when (codeWidth) {
+                CodeWidth.BYTE -> reader.readByte()
+                CodeWidth.INT -> reader.readInt()
+            }
 
-        val decoder = decoders[code] ?: return UnknownMessage(
-            code = code,
-            payload = reader.readRemaining()
-        )
+        val decoder =
+            decoders[code]
+                ?: return UnknownMessage(
+                    code = code,
+                    payload = reader.readRemaining(),
+                )
 
         return try {
             decoder.decode(reader)
@@ -103,7 +107,7 @@ class MessageRegistry(
             throw MessageDecodeException(
                 code = code,
                 message = "Failed to decode message with code $code (${payload.size} bytes)",
-                cause = e
+                cause = e,
             )
         }
     }

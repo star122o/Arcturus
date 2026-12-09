@@ -1,14 +1,14 @@
 package protocol.peer
 
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.util.zip.DeflaterOutputStream
+import java.util.zip.InflaterInputStream
 import protocol.ByteReader
 import protocol.ByteWriter
 import protocol.CodeWidth
 import protocol.MessageDecoder
 import protocol.OutgoingMessage
-import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
-import java.util.zip.DeflaterOutputStream
-import java.util.zip.InflaterInputStream
 
 private const val CODE = 9
 private const val MAX_RESULTS = 1000
@@ -20,21 +20,22 @@ data class FileSearchResult(
     val slotAvailable: Boolean,
     val uploadSpeed: Int,
     val queuedUploads: Int,
-    val privateFiles: List<FileEntry> = emptyList()
-): OutgoingMessage {
+    val privateFiles: List<FileEntry> = emptyList(),
+) : OutgoingMessage {
     data class FileAttribute(
         val code: Int,
-        val value: Int
+        val value: Int,
     )
 
     data class FileEntry(
         val path: String,
         val size: Long,
-        val attributes: List<FileAttribute> = emptyList()
+        val attributes: List<FileAttribute> = emptyList(),
     )
 
     override val code: Int = CODE
     override val codeWidth: CodeWidth = CodeWidth.INT
+
     override fun write(writer: ByteWriter) {
         val body = ByteWriter()
 
@@ -89,7 +90,7 @@ data class FileSearchResult(
             return InflaterInputStream(ByteArrayInputStream(data)).use { it.readBytes() }
         }
 
-        object Decoder: MessageDecoder<FileSearchResult> {
+        object Decoder : MessageDecoder<FileSearchResult> {
             override val code: Int
                 get() = CODE
 
@@ -109,11 +110,12 @@ data class FileSearchResult(
                     body.readInt()
                 }
 
-                val privateFiles = if (body.remaining >= 4) {
-                    readFiles(body)
-                } else {
-                    emptyList()
-                }
+                val privateFiles =
+                    if (body.remaining >= 4) {
+                        readFiles(body)
+                    } else {
+                        emptyList()
+                    }
 
                 require(!body.hasRemaining()) { "Unexpected trailing FileSearchResult data" }
 
@@ -124,7 +126,7 @@ data class FileSearchResult(
                     slotAvailable = slotAvailable,
                     uploadSpeed = uploadSpeed,
                     queuedUploads = queuedUploads,
-                    privateFiles = privateFiles
+                    privateFiles = privateFiles,
                 )
             }
 
@@ -144,14 +146,17 @@ data class FileSearchResult(
                     reader.readString()
 
                     val attributeCount = reader.readInt()
-                    require(attributeCount in 0..32) { "Invalid file attribute count: $attributeCount" }
-
-                    val attributes = List(attributeCount) {
-                        FileAttribute(
-                            code = reader.readInt(),
-                            value = reader.readInt()
-                        )
+                    require(attributeCount in 0..32) {
+                        "Invalid file attribute count: $attributeCount"
                     }
+
+                    val attributes =
+                        List(attributeCount) {
+                            FileAttribute(
+                                code = reader.readInt(),
+                                value = reader.readInt(),
+                            )
+                        }
 
                     FileEntry(path, size, attributes)
                 }

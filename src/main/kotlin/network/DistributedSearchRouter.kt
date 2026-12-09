@@ -1,13 +1,13 @@
 package network
 
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
-import java.util.concurrent.ConcurrentHashMap
 
 data class SearchRequest(
     val username: String,
     val token: Int,
-    val query: String
+    val query: String,
 )
 
 class DistributedSearchRouter {

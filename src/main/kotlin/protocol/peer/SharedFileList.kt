@@ -1,30 +1,31 @@
 package protocol.peer
 
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.util.zip.DeflaterOutputStream
+import java.util.zip.InflaterInputStream
 import protocol.ByteReader
 import protocol.ByteWriter
 import protocol.CodeWidth
 import protocol.MessageDecoder
 import protocol.OutgoingMessage
-import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
-import java.util.zip.DeflaterOutputStream
-import java.util.zip.InflaterInputStream
 
 private const val SHARE_LIST_REQUEST_CODE = 4
 private const val SHARE_LIST_RESPONSE_CODE = 5
 private const val MAX_FOLDERS = 100000
 private const val MAX_FILES_PER_FOLDER = 100000
 
-data object SharedFileListRequest: OutgoingMessage {
+data object SharedFileListRequest : OutgoingMessage {
     override fun write(writer: ByteWriter) {
         // empty payload
     }
 
     override val code: Int
         get() = SHARE_LIST_REQUEST_CODE
+
     override val codeWidth = CodeWidth.INT
 
-    object Decoder: MessageDecoder<SharedFileListRequest> {
+    object Decoder : MessageDecoder<SharedFileListRequest> {
         override val code: Int
             get() = SHARE_LIST_REQUEST_CODE
 
@@ -39,21 +40,21 @@ data object SharedFileListRequest: OutgoingMessage {
 data class SharedFileListResponse(
     val folders: List<Folder>,
     val privateFolders: List<Folder> = emptyList(),
-): OutgoingMessage {
+) : OutgoingMessage {
     data class Folder(
         val path: String,
-        val files: List<FileEntry>
+        val files: List<FileEntry>,
     )
 
     data class FileEntry(
         val name: String,
         val size: Long,
-        val attributes: List<Attribute> = emptyList()
+        val attributes: List<Attribute> = emptyList(),
     )
 
     data class Attribute(
         val code: Int,
-        val value: Int
+        val value: Int,
     )
 
     override val code
@@ -101,17 +102,22 @@ data class SharedFileListResponse(
         }
     }
 
-    object Decoder: MessageDecoder<SharedFileListResponse> {
+    object Decoder : MessageDecoder<SharedFileListResponse> {
         override val code: Int
             get() = SHARE_LIST_REQUEST_CODE
 
         override fun decode(reader: ByteReader): SharedFileListResponse {
-            val inflated = InflaterInputStream(ByteArrayInputStream(reader.readRemaining())).use {it.readBytes()}
+            val inflated =
+                InflaterInputStream(ByteArrayInputStream(reader.readRemaining())).use {
+                    it.readBytes()
+                }
 
             val body = ByteReader(inflated)
             val folders = readFolders(body)
 
-            if (body.remaining >= 4) { body.readInt() }
+            if (body.remaining >= 4) {
+                body.readInt()
+            }
 
             val privateFolders = if (body.remaining >= 4) readFolders(body) else emptyList()
 
@@ -130,26 +136,30 @@ data class SharedFileListResponse(
                 val path = body.readString()
                 val fileCount = body.readInt()
 
-                require(fileCount in 0..MAX_FILES_PER_FOLDER) { "Invalid shared-file count: $fileCount" }
-
-                val files = List(fileCount) {
-                    require(body.readByte() == 1) { "Invalid shared-file entry type" }
-
-                    val name = body.readString()
-                    val size = body.readLong()
-                    require(size >= 0)
-
-                    body.readString()
-
-                    val attributeCount = body.readInt()
-                    require(attributeCount in 0..32)
-
-                    val attributes = List(attributeCount) {
-                        Attribute(body.readInt(), body.readInt())
-                    }
-
-                    FileEntry(name, size, attributes)
+                require(fileCount in 0..MAX_FILES_PER_FOLDER) {
+                    "Invalid shared-file count: $fileCount"
                 }
+
+                val files =
+                    List(fileCount) {
+                        require(body.readByte() == 1) { "Invalid shared-file entry type" }
+
+                        val name = body.readString()
+                        val size = body.readLong()
+                        require(size >= 0)
+
+                        body.readString()
+
+                        val attributeCount = body.readInt()
+                        require(attributeCount in 0..32)
+
+                        val attributes =
+                            List(attributeCount) {
+                                Attribute(body.readInt(), body.readInt())
+                            }
+
+                        FileEntry(name, size, attributes)
+                    }
 
                 Folder(path, files)
             }

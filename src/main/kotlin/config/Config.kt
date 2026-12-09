@@ -2,6 +2,8 @@
 
 package config
 
+import java.nio.file.Path
+import java.time.Duration
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.UseSerializers
@@ -10,18 +12,23 @@ import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
 import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
-import java.nio.file.Path
-import java.time.Duration
 
 object PathSerializer : KSerializer<Path> {
-    override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("java.nio.file.Path", PrimitiveKind.STRING)
+    override val descriptor: SerialDescriptor =
+        PrimitiveSerialDescriptor("java.nio.file.Path", PrimitiveKind.STRING)
+
     override fun serialize(encoder: Encoder, value: Path) = encoder.encodeString(value.toString())
+
     override fun deserialize(decoder: Decoder): Path = Path.of(decoder.decodeString())
 }
 
 object DurationSerializer : KSerializer<Duration> {
-    override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("java.time.Duration", PrimitiveKind.LONG)
-    override fun serialize(encoder: Encoder, value: Duration) = encoder.encodeLong(value.toSeconds())
+    override val descriptor: SerialDescriptor =
+        PrimitiveSerialDescriptor("java.time.Duration", PrimitiveKind.LONG)
+
+    override fun serialize(encoder: Encoder, value: Duration) =
+        encoder.encodeLong(value.toSeconds())
+
     override fun deserialize(decoder: Decoder): Duration = Duration.ofSeconds(decoder.decodeLong())
 }
 
@@ -34,26 +41,26 @@ data class NetworkConfig(
     val listeningHost: String = "0.0.0.0",
     val listeningPort: Int = 2345,
     val listeningPortObf: Int? = null,
-    val upnp: Boolean = false
+    val upnp: Boolean = false,
 )
 
 @Serializable
 data class UserConfig(
     val username: String = "",
-    val password: String = ""
+    val password: String = "",
 )
 
 enum class ShareVisibility {
     PUBLIC,
     BUDDIES_ONLY,
-    PRIVATE
+    PRIVATE,
 }
 
 @Serializable
 data class SharedDirectory(
     val virtualName: String,
     val path: Path,
-    val visibility: ShareVisibility
+    val visibility: ShareVisibility,
 )
 
 @Serializable

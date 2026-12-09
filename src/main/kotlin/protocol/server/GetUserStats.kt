@@ -7,6 +7,7 @@ private const val CODE = 36
 object GetUserStats {
     data class Request(val username: String) : OutgoingMessage {
         override val code: Int = CODE
+
         override fun write(writer: ByteWriter) {
             writer.writeString(username)
         }
@@ -17,7 +18,7 @@ object GetUserStats {
         val averageSpeed: Long,
         val uploadNumber: Long,
         val files: Int,
-        val dirs: Int
+        val dirs: Int,
     ) : Message {
         override val code: Int
             get() = CODE
@@ -25,6 +26,7 @@ object GetUserStats {
 
     object Decoder : MessageDecoder<Response> {
         override val code: Int = CODE
+
         override fun decode(reader: ByteReader): Response {
             val username = reader.readString()
             val averageSpeed = reader.readInt().toLong()
@@ -40,7 +42,7 @@ object GetUserStats {
                 averageSpeed = averageSpeed,
                 uploadNumber = uploadNumber,
                 files = files,
-                dirs = dirs
+                dirs = dirs,
             )
         }
     }

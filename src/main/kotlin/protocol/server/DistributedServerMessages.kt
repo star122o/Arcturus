@@ -15,8 +15,8 @@ data class HaveNoParent(val value: Boolean) { // code 71
 
 data class EmbeddedMessage(
     val distributedCode: Int,
-    val payload: ByteArray
-): Message {
+    val payload: ByteArray,
+) : Message {
     override val code: Int
         get() = 93
 
@@ -27,7 +27,7 @@ data class EmbeddedMessage(
         override fun decode(reader: ByteReader): EmbeddedMessage {
             return EmbeddedMessage(
                 distributedCode = reader.readByte(),
-                payload = reader.readRemaining()
+                payload = reader.readRemaining(),
             )
         }
     }
@@ -41,7 +41,7 @@ data class AcceptChildren(val accept: Boolean) { // code 100
     }
 }
 
-data class PossibleParents(val candidates: List<ParentCandidate>): Message { // code 102
+data class PossibleParents(val candidates: List<ParentCandidate>) : Message { // code 102
     override val code: Int
         get() = 102
 
@@ -54,19 +54,20 @@ data class PossibleParents(val candidates: List<ParentCandidate>): Message { // 
 
             require(count in 0..4096) { "Invalid possible-parent count: $count" }
 
-            val candidates = List(count) {
-                val username = reader.readString()
-                val ipAddress = ipv4format(reader.readInt())
-                val port = reader.readInt()
+            val candidates =
+                List(count) {
+                    val username = reader.readString()
+                    val ipAddress = ipv4format(reader.readInt())
+                    val port = reader.readInt()
 
-                require(port in 1..65535) { "Invalid parent port: $port" }
+                    require(port in 1..65535) { "Invalid parent port: $port" }
 
-                ParentCandidate(
-                    username = username,
-                    ipAddress = ipAddress,
-                    port = port
-                )
-            }
+                    ParentCandidate(
+                        username = username,
+                        ipAddress = ipAddress,
+                        port = port,
+                    )
+                }
 
             return PossibleParents(candidates)
         }

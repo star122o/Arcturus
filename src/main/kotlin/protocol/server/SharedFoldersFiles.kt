@@ -3,7 +3,7 @@ package protocol.server
 import protocol.ByteWriter
 import protocol.OutgoingMessage
 
-data class SharedFoldersFiles(val folders: Int, val files: Int): OutgoingMessage {
+data class SharedFoldersFiles(val folders: Int, val files: Int) : OutgoingMessage {
     override val code: Int
         get() = 35
 
