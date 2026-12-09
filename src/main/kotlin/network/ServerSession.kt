@@ -2,9 +2,11 @@ package network
 
 import config.DistributionConfig
 import config.ShareConfig
+import config.TransferConfig
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.nio.file.Path
 import java.security.SecureRandom
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.*
@@ -45,6 +47,9 @@ private constructor(
     requestedListenPort: Int,
     private val distributionConfig: DistributionConfig,
     private val shareConfig: ShareConfig,
+    initialBuddies: Set<String>,
+    private val persistBuddies: (Set<String>) -> Unit,
+    private val transferConfig: TransferConfig,
     private val scope: CoroutineScope,
 ) {
     private val _privilegesRemaining = MutableStateFlow(0)
@@ -52,6 +57,18 @@ private constructor(
 
     private val _watchedUsers = MutableStateFlow(emptyMap<String, WatchedUser>())
     val watchedUsers: StateFlow<Map<String, WatchedUser>> = _watchedUsers.asStateFlow()
+
+    private val _buddies =
+        MutableStateFlow(
+            initialBuddies
+                .asSequence()
+                .map(String::trim)
+                .filter(String::isNotEmpty)
+                .filterNot { it.equals(username, ignoreCase = true) }
+                .distinctBy { it.lowercase(Locale.ROOT) }
+                .toSet(),
+        )
+    val buddies: StateFlow<Set<String>> = _buddies.asStateFlow()
 
     private val peerListener = PeerListener(bindHost, requestedListenPort, scope)
 
@@ -77,11 +94,20 @@ private constructor(
             sendServerMessage = { message -> client.send(message) },
             getPeerAddress = ::getPeerAddress,
             onSearchResult = searchResultAggregator::add,
-            getSharedFileList = shareIndex::sharedFileList,
-            resolveSharedFile = shareIndex::resolvePublicFile,
+            getSharedFileList = { requester ->
+                shareIndex.sharedFileList(requester, username, buddies.value)
+            },
+            resolveSharedFile = { requester, path ->
+                shareIndex.resolveFile(path, requester, username, buddies.value)
+            },
+            transferConfig = transferConfig,
+            isBuddy = { candidate ->
+                buddies.value.any { it.equals(candidate, ignoreCase = true) }
+            },
+            isPrivileged = { candidate ->
+                watchedUsers.value[candidate.lowercase(Locale.ROOT)]?.privileged == true
+            },
         )
-
-    val incomingFilePeers: ReceiveChannel<IncomingPeer> = peerNetwork.incomingFilePeers
 
     val searchResults: StateFlow<Map<Int, List<FileSearchResult>>> = searchResultAggregator.results
 
@@ -103,7 +129,13 @@ private constructor(
         scope.launch {
             try {
                 val indexedCount = shareIndex.refresh()
-                logger.info { "Indexed $indexedCount public shared files" }
+                client.send(
+                    SharedFoldersFiles(
+                        folders = shareIndex.stats.folders,
+                        files = shareIndex.stats.files,
+                    ),
+                )
+                logger.info { "Indexed $indexedCount shared files" }
 
                 if (shareConfig.routineRescan) {
                     val intervalMillis = shareConfig.routineRescanDuration.toMillis()
@@ -114,6 +146,12 @@ private constructor(
                         delay(intervalMillis)
 
                         val count = shareIndex.refresh()
+                        client.send(
+                            SharedFoldersFiles(
+                                folders = shareIndex.stats.folders,
+                                files = shareIndex.stats.files,
+                            ),
+                        )
                         logger.debug { "Routine share rescan indexed $count files" }
                     }
                 }
@@ -145,7 +183,13 @@ private constructor(
             distributedNetwork.searchRequests.collect { request ->
                 scope.launch {
                     try {
-                        val matches = shareIndex.search(request.query)
+                        val matches =
+                            shareIndex.search(
+                                request.query,
+                                request.username,
+                                username,
+                                buddies.value,
+                            )
 
                         peerNetwork.respondToSearch(request, matches)
                     } catch (e: CancellationException) {
@@ -206,7 +250,25 @@ private constructor(
 
     private fun handleAddUserResponse(message: AddUser.Response) {
         when (message) {
-            is AddUser.Response.NotFound -> return
+            is AddUser.Response.NotFound -> {
+                val key = message.username.lowercase(Locale.ROOT)
+
+                _watchedUsers.update { current ->
+                    current +
+                        (key to
+                            WatchedUser(
+                                username = message.username,
+                                status = GetUserStatus.Status.OFFLINE,
+                                averageSpeed = 0,
+                                uploadNumber = 0,
+                                files = 0,
+                                dirs = 0,
+                                countryCode = "",
+                                privileged = false,
+                            ))
+                }
+            }
+
             is AddUser.Response.Found -> {
                 val key = message.username.lowercase()
                 _watchedUsers.update { current ->
@@ -276,6 +338,60 @@ private constructor(
 
     fun clearSearchResults(token: Int) {
         searchResultAggregator.clear(token)
+    }
+
+    suspend fun addBuddy(username: String) {
+        val name = username.trim()
+
+        require(name.isNotEmpty()) { "Buddy username cannot be empty" }
+        require(!name.equals(this.username, ignoreCase = true)) {
+            "You cannot add yourself as a buddy"
+        }
+
+        val existing =
+            _buddies.value.firstOrNull {
+                it.equals(name, ignoreCase = true)
+            }
+
+        if (existing != null) return
+
+        val updated = _buddies.value + name
+        _buddies.value = updated
+        persistBuddies(updated)
+
+        client.send(AddUser.Request(name))
+    }
+
+    suspend fun removeBuddy(username: String) {
+        val existing =
+            _buddies.value.firstOrNull {
+                it.equals(username, ignoreCase = true)
+            } ?: return
+
+        val updated = _buddies.value.filterNot { it.equals(existing, ignoreCase = true) }.toSet()
+
+        _buddies.value = updated
+        persistBuddies(updated)
+
+        client.send(RemoveUser(existing))
+
+        _watchedUsers.update { current ->
+            current - existing.lowercase(Locale.ROOT)
+        }
+    }
+
+    private suspend fun subscribeToBuddies() {
+        for (buddy in _buddies.value) {
+            client.send(AddUser.Request(buddy))
+        }
+    }
+
+    suspend fun download(
+        username: String,
+        remotePath: String,
+        expectedSize: Long,
+    ): Path {
+        return peerNetwork.download(username, remotePath, expectedSize)
     }
 
     suspend fun setStatus(status: OnlineStatus) {
@@ -381,6 +497,9 @@ private constructor(
             parentScope: CoroutineScope,
             distributionConfig: DistributionConfig,
             shareConfig: ShareConfig = ShareConfig(),
+            transferConfig: TransferConfig = TransferConfig(),
+            initialBuddies: Set<String> = emptySet(),
+            persistBuddies: (Set<String>) -> Unit = {},
             bindHost: String = "0.0.0.0",
         ): ServerSession {
             return when (val response = client.login(username, password)) {
@@ -398,6 +517,9 @@ private constructor(
                                 requestedListenPort = listenPort,
                                 distributionConfig = distributionConfig,
                                 shareConfig = shareConfig,
+                                initialBuddies = initialBuddies,
+                                persistBuddies = persistBuddies,
+                                transferConfig = transferConfig,
                                 scope = sessionScope,
                             )
                         } catch (e: Exception) {

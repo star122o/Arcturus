@@ -11,7 +11,8 @@ fun main() = runBlocking {
     logger.info { "Initializing Arcturus..." }
     logger.debug { "Debug is enabled" }
 
-    val config = ConfigManager.load().config.value
+    val configManager = ConfigManager.load()
+    val config = configManager.config.value
 
     val client = ServerClient()
     client.connect(
@@ -28,6 +29,13 @@ fun main() = runBlocking {
             distributionConfig = config.distribution,
             shareConfig = config.share,
             bindHost = config.network.listeningHost,
+            transferConfig = config.transfer,
+            initialBuddies = config.user.buddies,
+            persistBuddies = { buddies ->
+                configManager.update { current ->
+                    current.copy(user = current.user.copy(buddies = buddies))
+                }
+            },
             parentScope = this,
         )
 

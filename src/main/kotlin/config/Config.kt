@@ -48,6 +48,7 @@ data class NetworkConfig(
 data class UserConfig(
     val username: String = "",
     val password: String = "",
+    val buddies: Set<String> = emptySet(),
 )
 
 enum class ShareVisibility {

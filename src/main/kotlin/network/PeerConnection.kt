@@ -26,7 +26,7 @@ class PeerConnection(
     val input: InputStream,
     val output: OutputStream,
     val username: String,
-    private val onSharedFileListRequest: suspend () -> SharedFileListResponse,
+    private val onSharedFileListRequest: suspend (String) -> SharedFileListResponse,
 ) : Closeable {
     private val closed = AtomicBoolean(false)
     private val writeMutex = Mutex()
@@ -60,7 +60,7 @@ class PeerConnection(
             val frame = input.readFrame() ?: return
 
             when (val message = registry.dispatch(frame)) {
-                SharedFileListRequest -> send(onSharedFileListRequest())
+                SharedFileListRequest -> send(onSharedFileListRequest(username))
                 else -> onMessage(message)
             }
         }

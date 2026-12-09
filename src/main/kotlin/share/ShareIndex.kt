@@ -43,34 +43,26 @@ class ShareIndex(private val config: ShareConfig) {
             runCatching { FileSystems.getDefault().getPathMatcher(qualified) }.getOrNull()
         }
 
-    suspend fun sharedFileList(): SharedFileListResponse {
-        val snapshot = getIndex()
+    suspend fun sharedFileList(
+        requester: String,
+        owner: String,
+        buddies: Set<String>,
+    ): SharedFileListResponse {
+        val accessible =
+            getIndex().filter { file ->
+                canAccess(file, requester, owner, buddies)
+            }
 
-        val folders =
-            snapshot
-                .mapNotNull { file ->
-                    val separator = file.virtualPath.lastIndexOf('\\')
-                    if (separator < 0) return@mapNotNull null
-
-                    val folder = file.virtualPath.substring(0, separator)
-                    val name = file.virtualPath.substring(separator + 1)
-
-                    folder to
-                        SharedFileListResponse.FileEntry(
-                            name = name,
-                            size = file.size,
-                        )
-                }
-                .groupBy(
-                    keySelector = { it.first },
-                    valueTransform = { it.second },
-                )
-                .map { (folder, files) ->
-                    SharedFileListResponse.Folder(path = folder, files)
-                }
-                .sortedBy { it.path.lowercase(Locale.ROOT) }
-
-        return SharedFileListResponse(folders)
+        return SharedFileListResponse(
+            folders =
+                toFolders(
+                    accessible.filter { it.visibility == ShareVisibility.PUBLIC },
+                ),
+            privateFolders =
+                toFolders(
+                    accessible.filter { it.visibility == ShareVisibility.BUDDIES_ONLY },
+                ),
+        )
     }
 
     suspend fun refresh(): Int =
@@ -95,7 +87,12 @@ class ShareIndex(private val config: ShareConfig) {
             }
         }
 
-    suspend fun search(query: String): List<SharedFile> {
+    suspend fun search(
+        query: String,
+        requester: String,
+        owner: String,
+        buddies: Set<String>,
+    ): List<SharedFile> {
         val terms =
             query.trim().lowercase(Locale.ROOT).split(Regex("\\s+")).filter(String::isNotBlank)
 
@@ -106,6 +103,7 @@ class ShareIndex(private val config: ShareConfig) {
         return withContext(Dispatchers.Default) {
             snapshot
                 .asSequence()
+                .filter { file -> canAccess(file, requester, owner, buddies) }
                 .filter { file ->
                     val path = file.virtualPath.lowercase(Locale.ROOT)
                     terms.all(path::contains)
@@ -130,7 +128,12 @@ class ShareIndex(private val config: ShareConfig) {
         }
     }
 
-    suspend fun resolvePublicFile(virtualPath: String): SharedFile? {
+    suspend fun resolveFile(
+        virtualPath: String,
+        requester: String,
+        owner: String,
+        buddies: Set<String>,
+    ): SharedFile? {
         val requested = virtualPath.replace('/', '\\').trimStart('\\')
 
         if (requested.isBlank()) return null
@@ -138,8 +141,8 @@ class ShareIndex(private val config: ShareConfig) {
 
         val file =
             getIndex().firstOrNull {
-                it.visibility == ShareVisibility.PUBLIC &&
-                    it.virtualPath.equals(requested, ignoreCase = true)
+                it.virtualPath.equals(requested, ignoreCase = true) &&
+                    canAccess(it, requester, owner, buddies)
             } ?: return null
 
         return withContext(Dispatchers.IO) {
@@ -161,11 +164,25 @@ class ShareIndex(private val config: ShareConfig) {
         }
     }
 
+    private fun canAccess(
+        file: SharedFile,
+        requester: String,
+        owner: String,
+        buddies: Set<String>,
+    ): Boolean {
+        if (requester.equals(owner, ignoreCase = true)) return false
+
+        return when (file.visibility) {
+            ShareVisibility.PUBLIC -> true
+            ShareVisibility.BUDDIES_ONLY -> buddies.any { it.equals(requester, ignoreCase = true) }
+            ShareVisibility.PRIVATE -> false
+        }
+    }
+
     private fun buildIndex(): List<SharedFile> {
         val entries = mutableListOf<SharedFile>()
 
         for (directory in config.sharedDirectories) {
-            if (directory.visibility != ShareVisibility.PUBLIC) continue
             val root = directory.path.toAbsolutePath().normalize()
             if (!Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) continue
 
@@ -219,6 +236,34 @@ class ShareIndex(private val config: ShareConfig) {
         }
 
         return entries.sortedBy { it.virtualPath.lowercase(Locale.ROOT) }
+    }
+
+    private fun toFolders(files: List<SharedFile>): List<SharedFileListResponse.Folder> {
+        return files
+            .mapNotNull { file ->
+                val separator = file.virtualPath.lastIndexOf('\\')
+                if (separator < 0) return@mapNotNull null
+
+                val folder = file.virtualPath.substring(0, separator)
+                val name = file.virtualPath.substring(separator + 1)
+
+                folder to
+                    SharedFileListResponse.FileEntry(
+                        name,
+                        file.size,
+                    )
+            }
+            .groupBy(
+                keySelector = { it.first },
+                valueTransform = { it.second },
+            )
+            .map { (folder, entries) ->
+                SharedFileListResponse.Folder(
+                    folder,
+                    entries,
+                )
+            }
+            .sortedBy { it.path.lowercase(Locale.ROOT) }
     }
 
     private fun isExcluded(

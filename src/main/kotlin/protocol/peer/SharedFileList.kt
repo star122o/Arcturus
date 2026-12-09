@@ -104,7 +104,7 @@ data class SharedFileListResponse(
 
     object Decoder : MessageDecoder<SharedFileListResponse> {
         override val code: Int
-            get() = SHARE_LIST_REQUEST_CODE
+            get() = SHARE_LIST_RESPONSE_CODE
 
         override fun decode(reader: ByteReader): SharedFileListResponse {
             val inflated =
