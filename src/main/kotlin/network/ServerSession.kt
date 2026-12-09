@@ -16,6 +16,7 @@ import protocol.OutgoingMessage
 import protocol.peer.FileSearchResult
 import protocol.server.*
 import share.ShareIndex
+import java.nio.file.Path
 import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration.Companion.milliseconds
@@ -299,6 +300,20 @@ class ServerSession private constructor(
 
     suspend fun send(message: OutgoingMessage) {
         client.send(message)
+    }
+
+    suspend fun download(
+        username: String,
+        remotePath: String,
+        expectedSize: Long,
+        destination: Path
+    ): Path {
+        return peerNetwork.download(
+            peerUsername = username,
+            destination = destination,
+            remotePath = remotePath,
+            expectedSize = expectedSize,
+        )
     }
 
     internal suspend fun onIncomingPeer(peer: IncomingPeer) {

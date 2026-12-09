@@ -32,16 +32,21 @@ import protocol.peer.UploadFailed
 import protocol.server.ConnectToPeer
 import protocol.server.GetPeerAddress
 import share.SharedFile
+import java.io.FileOutputStream
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 import java.security.SecureRandom
 import java.util.concurrent.CancellationException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
 
 private val logger = KotlinLogging.logger {}
 
@@ -86,6 +91,25 @@ class PeerNetwork(
     private val activeConnections = ConcurrentHashMap.newKeySet<PeerConnection>()
     private val filePeers = Channel<IncomingPeer>(capacity = 64)
     val incomingFilePeers: ReceiveChannel<IncomingPeer> = filePeers
+
+    private data class PendingDownload(
+        val peerUsername: String,
+        val remotePath: String,
+        val expectedSize: Long,
+        val destination: Path,
+        val transferRequested: CompletableDeferred<Int> = CompletableDeferred(),
+        val completed: CompletableDeferred<Path> = CompletableDeferred()
+    )
+
+    private val connectionsByUsername = ConcurrentHashMap<String, PeerConnection>()
+
+    private val connectionWaiters = ConcurrentHashMap<String, CompletableDeferred<PeerConnection>>()
+
+    private val downloadsByKey = ConcurrentHashMap<String, PendingDownload>()
+
+    private val downloadsByTransferToken = ConcurrentHashMap<Int, PendingDownload>()
+
+    private fun downloadKey(username: String, path: String) = "${username.lowercase()}|$path"
 
     fun respondToSearch(request: SearchRequest, files: List<SharedFile>) {
         if (files.isEmpty()) return
@@ -342,6 +366,104 @@ class PeerNetwork(
         }
     }
 
+    suspend fun download(
+        peerUsername: String,
+        remotePath: String,
+        expectedSize: Long,
+        destination: Path
+    ): Path {
+        require(peerUsername.isNotBlank())
+        require(remotePath.isNotBlank())
+        require(expectedSize >= 0)
+
+        val key = downloadKey(peerUsername, remotePath)
+        val pending = PendingDownload(
+            peerUsername = peerUsername,
+            remotePath = remotePath,
+            expectedSize = expectedSize,
+            destination = destination.toAbsolutePath().normalize()
+        )
+
+        check(downloadsByKey.putIfAbsent(key, pending) == null) { "A download for $remotePath from $peerUsername is already pending" }
+
+        try {
+            val connection = getOrConnectPeer(peerUsername)
+
+            connection.send(QueueUpload(remotePath))
+
+            withTimeout(120000L.milliseconds) {
+                pending.transferRequested.await()
+            }
+
+            return withTimeout(30.minutes) {
+                pending.completed.await()
+            }
+        } finally {
+            downloadsByKey.remove(key, pending)
+
+            pending.transferRequested.cancel()
+            pending.completed.cancel()
+
+            downloadsByTransferToken.entries.removeIf { it.value === pending }
+        }
+    }
+
+    private suspend fun getOrConnectPeer(peerUsername: String): PeerConnection {
+        val key = peerUsername.lowercase()
+
+        connectionsByUsername[key]?.takeIf { !it.isClosed }?.let { return it }
+
+        val deferred = CompletableDeferred<PeerConnection>()
+        val existing = connectionWaiters.putIfAbsent(key, deferred)
+
+        if (existing != null) {
+            return withTimeout(30000L.milliseconds) {
+                existing.await()
+            }
+        }
+
+        try {
+            sendServerMessage(ConnectToPeer.Request(
+                token = nextNonZeroToken(),
+                username = peerUsername,
+                connectionType = PeerConnectionType.PEER.wire
+            ))
+
+            return withTimeout(30000L.milliseconds) {
+                deferred.await()
+            }
+        } finally {
+            connectionWaiters.remove(key, deferred)
+        }
+    }
+
+    private suspend fun onTransferRequest(connection: PeerConnection, request: TransferRequest) {
+        if (request.direction != 1) return
+
+        val key = downloadKey(connection.username, request.filename)
+        val pending = downloadsByKey[key]
+
+        if (pending == null) {
+            connection.send(TransferResponse(token = request.token, allowed = false, reason = "No matching download request."))
+            return
+        }
+
+        if (request.fileSize != pending.expectedSize) {
+            connection.send(TransferResponse(token = request.token, allowed = false, reason = "File size differs from search result."))
+            pending.transferRequested.completeExceptionally(IllegalStateException("Unexpected transfer size"))
+            return
+        }
+
+        if (downloadsByTransferToken.putIfAbsent(request.token, pending) != null) {
+            connection.send(TransferResponse(token = request.token, allowed = false, reason = "Transfer token is already in use."))
+            return
+        }
+
+        pending.transferRequested.complete(request.token)
+
+        connection.send(TransferResponse(token = request.token, allowed = true))
+    }
+
     private suspend fun performUpload(pending: PendingUpload, response: ConnectToPeer.Response) {
         var socket: Socket? = null
 
@@ -427,7 +549,7 @@ class PeerNetwork(
                     }
 
                     PeerConnectionType.FILE -> {
-                        offerFilePeer(incoming)
+                        handleIncomingFilePeer(incoming)
                     }
 
                     PeerConnectionType.DISTRIBUTED -> {
@@ -440,7 +562,7 @@ class PeerNetwork(
                 val pending = pendingByToken[handshake.token]
 
                 if (pending == null) {
-                    offerFilePeer(incoming)
+                    handleIncomingFilePeer(incoming)
                     return
                 }
 
@@ -457,6 +579,71 @@ class PeerNetwork(
                 } else {
                     connection.close()
                 }
+            }
+        }
+    }
+
+    private fun handleIncomingFilePeer(incoming: IncomingPeer) {
+        scope.launch {
+            try {
+                val codec = FileTransferCodec(
+                    input = incoming.input,
+                    output = incoming.output
+                )
+
+                val transferToken = withContext(Dispatchers.IO) {
+                    codec.readToken()
+                }
+
+                val pending = downloadsByTransferToken[transferToken] ?: throw IllegalStateException("Unexpected incoming file transfer token $transferToken")
+
+//                require(pending.peerUsername.equals(pending.peerUsername, ignoreCase = true))
+
+                val destination = pending.destination
+                val partial = destination.resolveSibling(destination.fileName.toString() + ".part")
+
+                withContext(Dispatchers.IO) {
+                    destination.parent?.let(Files::createDirectories)
+
+                    val existingSize = if (Files.exists(partial)) Files.size(partial) else 0L
+                    require(existingSize <= pending.expectedSize) { "Partial file is larger than expected" }
+
+                    codec.writeOffset(existingSize)
+
+                    FileOutputStream(partial.toFile(), true).use { output ->
+                        codec.copyExact(
+                            output = output,
+                            input = incoming.input,
+                            bytes = pending.expectedSize - existingSize
+                        )
+                    }
+
+                    require(Files.size(partial) == pending.expectedSize) { "Downloaded file size does not match expected size" }
+
+                    try {
+                        Files.move(
+                            partial,
+                            destination,
+                            StandardCopyOption.ATOMIC_MOVE,
+                            StandardCopyOption.REPLACE_EXISTING
+                        )
+                    } catch (_: AtomicMoveNotSupportedException) {
+                        Files.move(
+                            partial,
+                            destination,
+                            StandardCopyOption.REPLACE_EXISTING
+                        )
+                    }
+
+                    pending.completed.complete(destination)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                logger.debug(e) { "Incoming file transfer failed from ${incoming.remoteAddress}" }
+                downloadsByTransferToken.values.firstOrNull { !it.completed.isCompleted }?.completed?.completeExceptionally(e)
+            } finally {
+                runCatching { incoming.socket.close() }
             }
         }
     }
@@ -494,6 +681,10 @@ class PeerNetwork(
     private fun startReadLoop(connection: PeerConnection) {
         if (!activeConnections.add(connection)) return
 
+        val key = connection.username.lowercase()
+        connectionsByUsername[key] = connection
+        connectionWaiters[key]?.complete(connection)
+
         scope.launch {
             try {
                 connection.readLoop { message ->
@@ -501,6 +692,7 @@ class PeerNetwork(
                         is FileSearchResult -> onSearchResult(message)
                         is QueueUpload -> onQueueUpload(connection, message)
                         is TransferResponse -> onTransferResponse(connection, message)
+                        is TransferRequest -> onTransferRequest(connection, message)
                     }
                 }
             } catch (e: CancellationException) {
@@ -509,6 +701,7 @@ class PeerNetwork(
                 logger.debug(e) { "Peer connection to ${connection.username} ended" }
             } finally {
                 activeConnections.remove(connection)
+                connectionsByUsername.remove(connection.username.lowercase(), connection)
                 connection.close()
             }
         }
@@ -577,6 +770,15 @@ class PeerNetwork(
         activeConnections.clear()
         pendingByToken.clear()
         pendingByUsername.clear()
+        connectionsByUsername.clear()
+        connectionWaiters.values.forEach { it.cancel() }
+        connectionWaiters.clear()
+        downloadsByKey.values.forEach {
+            it.completed.cancel()
+            it.transferRequested.cancel()
+        }
+        downloadsByKey.clear()
+        downloadsByTransferToken.clear()
         filePeers.close()
         scope.cancel()
     }
