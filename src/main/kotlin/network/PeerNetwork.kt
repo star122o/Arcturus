@@ -38,6 +38,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import network.Handshake.*
@@ -215,7 +216,7 @@ class PeerNetwork(
                 token = request.token,
                 files = publicFiles,
                 slotAvailable = uploadSlots.availablePermits > 0,
-                uploadSpeed = 0,
+                uploadSpeed = currentUploadSpeed(),
                 queuedUploads = queuedUploadCount.get(),
                 privateFiles = privateFiles,
             )
@@ -468,41 +469,43 @@ class PeerNetwork(
         require(remotePath.isNotBlank())
         require(expectedSize >= 0)
 
-        val key = downloadKey(peerUsername, remotePath)
-        val finalDestination = destination.toAbsolutePath().normalize()
-        val pending =
-            PendingDownload(
-                peerUsername = peerUsername,
-                remotePath = remotePath,
-                expectedSize = expectedSize,
-                destination = finalDestination,
-                partialDestination =
-                    partialDownloadPath(peerUsername, remotePath, finalDestination),
-            )
+        downloadSlots.withPermit {
+            val key = downloadKey(peerUsername, remotePath)
+            val finalDestination = destination.toAbsolutePath().normalize()
+            val pending =
+                PendingDownload(
+                    peerUsername = peerUsername,
+                    remotePath = remotePath,
+                    expectedSize = expectedSize,
+                    destination = finalDestination,
+                    partialDestination =
+                        partialDownloadPath(peerUsername, remotePath, finalDestination),
+                )
 
-        check(downloadsByKey.putIfAbsent(key, pending) == null) {
-            "A download for $remotePath from $peerUsername is already pending"
-        }
-
-        try {
-            val connection = getOrConnectPeer(peerUsername)
-
-            connection.send(QueueUpload(remotePath))
-
-            withTimeout(120000L.milliseconds) {
-                pending.transferRequested.await()
+            check(downloadsByKey.putIfAbsent(key, pending) == null) {
+                "A download for $remotePath from $peerUsername is already pending"
             }
 
-            return withTimeout(30.minutes) {
-                pending.completed.await()
+            try {
+                val connection = getOrConnectPeer(peerUsername)
+
+                connection.send(QueueUpload(remotePath))
+
+                withTimeout(120000L.milliseconds) {
+                    pending.transferRequested.await()
+                }
+
+                return withTimeout(30.minutes) {
+                    pending.completed.await()
+                }
+            } finally {
+                downloadsByKey.remove(key, pending)
+
+                pending.transferRequested.cancel()
+                pending.completed.cancel()
+
+                downloadsByTransferToken.entries.removeIf { it.value === pending }
             }
-        } finally {
-            downloadsByKey.remove(key, pending)
-
-            pending.transferRequested.cancel()
-            pending.completed.cancel()
-
-            downloadsByTransferToken.entries.removeIf { it.value === pending }
         }
     }
 
@@ -757,6 +760,15 @@ class PeerNetwork(
                     return
                 }
 
+                val uploadPending = uploadsByConnectToken[handshake.token]
+
+                if (uploadPending != null) {
+                    scope.launch {
+                        performUpload(uploadPending, incoming)
+                    }
+                    return
+                }
+
                 logger.debug {
                     "Rejecting incoming indirect connection with unknown token ${handshake.token}"
                 }
@@ -971,7 +983,7 @@ class PeerNetwork(
                 )
 
             uploadsByTransferToken[transferToken] = pending
-            uploadsByConnectToken[transferToken] = pending
+            uploadsByConnectToken[connectToken] = pending
 
             connection.send(
                 TransferRequest(
