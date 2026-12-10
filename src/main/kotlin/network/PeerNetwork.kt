@@ -157,7 +157,29 @@ class PeerNetwork(
 
     private val peerConnectionByToken = ConcurrentHashMap<Int, String>()
 
+    private val uploadLimiter =
+        transferConfig.maxUploadSpeed?.toLong()?.takeIf { it > 0 }?.let(::ByteRateLimiter)
+
+    private val downloadLimiter =
+        transferConfig.maxDownloadSpeed.toLong().takeIf { it > 0 }?.let(::ByteRateLimiter)
+
     private fun downloadKey(username: String, path: String) = "${username.lowercase()}|$path"
+
+    private val uploadedBytesSinceSample = AtomicLong(0)
+
+    private val uploadSpeedSampleNanos = AtomicLong(System.nanoTime())
+
+    private fun currentUploadSpeed(): Int {
+        val now = System.nanoTime()
+        val previous = uploadSpeedSampleNanos.getAndSet(now)
+        val elapsed = (now - previous).coerceAtLeast(1L)
+        val bytes = uploadedBytesSinceSample.getAndSet(0)
+
+        return (bytes.toDouble() * 1000 * 1000 * 1000 / elapsed)
+            .toLong()
+            .coerceIn(0L, Int.MAX_VALUE.toLong())
+            .toInt()
+    }
 
     fun respondToSearch(request: SearchRequest, files: List<SharedFile>) {
         if (files.isEmpty()) return
@@ -626,6 +648,10 @@ class PeerNetwork(
                         output = output,
                         input = source,
                         bytes = pending.fileSize - offset,
+                        limiter = uploadLimiter,
+                        onBytesCopied = { amount ->
+                            uploadedBytesSinceSample.addAndGet(amount.toLong())
+                        },
                     )
                 }
             }
@@ -782,6 +808,7 @@ class PeerNetwork(
                             output = output,
                             input = incoming.input,
                             bytes = pending.expectedSize - existingSize,
+                            limiter = downloadLimiter,
                         )
                     }
 
