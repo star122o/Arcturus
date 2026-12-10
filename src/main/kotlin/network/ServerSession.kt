@@ -1,6 +1,7 @@
 package network
 
 import config.DistributionConfig
+import config.NetworkConfig
 import config.ShareConfig
 import config.TransferConfig
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -50,6 +51,7 @@ private constructor(
     initialBuddies: Set<String>,
     private val persistBuddies: (Set<String>) -> Unit,
     private val transferConfig: TransferConfig,
+    private val networkConfig: NetworkConfig,
     private val scope: CoroutineScope,
 ) {
     private val _privilegesRemaining = MutableStateFlow(0)
@@ -71,6 +73,8 @@ private constructor(
     val buddies: StateFlow<Set<String>> = _buddies.asStateFlow()
 
     private val peerListener = PeerListener(bindHost, requestedListenPort, scope)
+
+    private var upnpPortMapper: UpnpPortMapper? = null
 
     val incomingPeers: ReceiveChannel<IncomingPeer> = peerListener.connections
     val listenPort: Int
@@ -122,6 +126,23 @@ private constructor(
 
     init {
         peerListener.start()
+        if (networkConfig.upnp)
+            upnpPortMapper =
+                try {
+                    UpnpPortMapper(
+                            port = peerListener.boundPort,
+                            bindHost = bindHost,
+                            internalAddressOverride = networkConfig.upnpInternalAddress,
+                        )
+                        .also {
+                            it.start()
+                        }
+                } catch (e: Exception) {
+                    logger.warn(e) {
+                        "Could not initialise UPnP; continuing without automatic port mapping"
+                    }
+                    null
+                }
         startPingLoop() // prevent getting kicked/timed out by server
         startMessageDispatcher()
         startSearchRequestCollector()
@@ -484,6 +505,8 @@ private constructor(
     fun close() {
         distributedNetwork.close()
         peerNetwork.close()
+        runCatching { upnpPortMapper?.close() }
+        upnpPortMapper = null
         peerListener.stop()
         scope.cancel()
     }
@@ -500,6 +523,7 @@ private constructor(
             transferConfig: TransferConfig = TransferConfig(),
             initialBuddies: Set<String> = emptySet(),
             persistBuddies: (Set<String>) -> Unit = {},
+            networkConfig: NetworkConfig = NetworkConfig(),
             bindHost: String = "0.0.0.0",
         ): ServerSession {
             return when (val response = client.login(username, password)) {
@@ -520,6 +544,7 @@ private constructor(
                                 initialBuddies = initialBuddies,
                                 persistBuddies = persistBuddies,
                                 transferConfig = transferConfig,
+                                networkConfig = networkConfig,
                                 scope = sessionScope,
                             )
                         } catch (e: Exception) {

@@ -41,7 +41,10 @@ data class NetworkConfig(
     val listeningHost: String = "0.0.0.0",
     val listeningPort: Int = 2345,
     val listeningPortObf: Int? = null,
+
+    // upnp
     val upnp: Boolean = false,
+    val upnpInternalAddress: String? = null,
 )
 
 @Serializable
