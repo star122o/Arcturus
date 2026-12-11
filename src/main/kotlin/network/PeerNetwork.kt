@@ -62,6 +62,8 @@ import share.SharedFile
 
 private val logger = KotlinLogging.logger {}
 
+private const val MAX_PROFILE_PICTURE_SIZE = 128L * 1024 * 1024 // 16 mb
+
 private const val CONNECT_TIMEOUT = 10000
 private const val PENDING_RESPONSE_TIMEOUT = 30000L
 
@@ -428,6 +430,16 @@ class PeerNetwork(
                     logger.warn { "Profile picture is not a regular file: $path" }
                     return@withContext null
                 }
+
+                val size = Files.size(path)
+
+                if (size in 1..MAX_PROFILE_PICTURE_SIZE) {
+                    logger.warn {
+                        "Profile picture exceeds the maximum support image size limit or is empty: $path"
+                    }
+                    return@withContext null
+                }
+
                 Files.readAllBytes(path)
             } catch (e: CancellationException) {
                 throw e
