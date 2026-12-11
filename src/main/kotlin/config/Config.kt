@@ -54,6 +54,12 @@ data class UserConfig(
     val buddies: Set<String> = emptySet(),
 )
 
+@Serializable
+data class ProfileConfig(
+    val description: String = "",
+    val picture: Path? = null,
+)
+
 enum class ShareVisibility {
     PUBLIC,
     BUDDIES_ONLY,
@@ -102,6 +108,7 @@ data class DistributionConfig(
 @Serializable
 data class Config(
     val user: UserConfig = UserConfig(),
+    val profile: ProfileConfig = ProfileConfig(),
     val network: NetworkConfig = NetworkConfig(),
     val transfer: TransferConfig = TransferConfig(),
     val share: ShareConfig = ShareConfig(),

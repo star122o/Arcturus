@@ -2,6 +2,7 @@ package network
 
 import config.DistributionConfig
 import config.NetworkConfig
+import config.ProfileConfig
 import config.ShareConfig
 import config.TransferConfig
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -21,6 +22,7 @@ import kotlinx.coroutines.sync.withLock
 import protocol.ByteWriter
 import protocol.OutgoingMessage
 import protocol.peer.FileSearchResult
+import protocol.peer.UserInfoResponse
 import protocol.server.*
 import share.ShareIndex
 
@@ -48,6 +50,7 @@ private constructor(
     requestedListenPort: Int,
     private val distributionConfig: DistributionConfig,
     private val shareConfig: ShareConfig,
+    private val profileConfig: ProfileConfig,
     initialBuddies: Set<String>,
     private val persistBuddies: (Set<String>) -> Unit,
     private val transferConfig: TransferConfig,
@@ -59,6 +62,9 @@ private constructor(
 
     private val _watchedUsers = MutableStateFlow(emptyMap<String, WatchedUser>())
     val watchedUsers: StateFlow<Map<String, WatchedUser>> = _watchedUsers.asStateFlow()
+
+    private val _peerProfiles = MutableStateFlow(emptyMap<String, UserInfoResponse>())
+    val peerProfiles: StateFlow<Map<String, UserInfoResponse>> = _peerProfiles.asStateFlow()
 
     private val _buddies =
         MutableStateFlow(
@@ -105,6 +111,7 @@ private constructor(
                 shareIndex.resolveFile(path, requester, username, buddies.value)
             },
             transferConfig = transferConfig,
+            profileConfig = profileConfig,
             isBuddy = { candidate ->
                 buddies.value.any { it.equals(candidate, ignoreCase = true) }
             },
@@ -437,6 +444,16 @@ private constructor(
         client.send(GetUserStats.Request(username))
     }
 
+    suspend fun requestUserInfo(username: String): UserInfoResponse {
+        val response = peerNetwork.requestUserInfo(username)
+
+        _peerProfiles.update { current ->
+            current + (username.lowercase(Locale.ROOT) to response)
+        }
+
+        return response
+    }
+
     suspend fun checkPrivileges() {
         client.send(CheckPrivileges.Request)
     }
@@ -521,6 +538,7 @@ private constructor(
             distributionConfig: DistributionConfig,
             shareConfig: ShareConfig = ShareConfig(),
             transferConfig: TransferConfig = TransferConfig(),
+            profileConfig: ProfileConfig = ProfileConfig(),
             initialBuddies: Set<String> = emptySet(),
             persistBuddies: (Set<String>) -> Unit = {},
             networkConfig: NetworkConfig = NetworkConfig(),
@@ -544,6 +562,7 @@ private constructor(
                                 initialBuddies = initialBuddies,
                                 persistBuddies = persistBuddies,
                                 transferConfig = transferConfig,
+                                profileConfig = profileConfig,
                                 networkConfig = networkConfig,
                                 scope = sessionScope,
                             )

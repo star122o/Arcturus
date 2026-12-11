@@ -30,6 +30,7 @@ fun main() = runBlocking {
             shareConfig = config.share,
             bindHost = config.network.listeningHost,
             transferConfig = config.transfer,
+            profileConfig = config.profile,
             networkConfig = config.network,
             initialBuddies = config.user.buddies,
             persistBuddies = { buddies ->

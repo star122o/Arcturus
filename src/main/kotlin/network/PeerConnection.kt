@@ -20,6 +20,8 @@ import protocol.peer.TransferRequest
 import protocol.peer.TransferResponse
 import protocol.peer.UploadDenied
 import protocol.peer.UploadFailed
+import protocol.peer.UserInfoRequest
+import protocol.peer.UserInfoResponse
 
 class PeerConnection(
     val socket: Socket,
@@ -41,6 +43,8 @@ class PeerConnection(
             QueueUpload.Decoder,
             UploadDenied.Decoder,
             UploadFailed.Decoder,
+            UserInfoRequest.Decoder,
+            UserInfoResponse.Decoder,
             codeWidth = CodeWidth.INT,
         )
 

@@ -1,5 +1,6 @@
 package network
 
+import config.ProfileConfig
 import config.ShareVisibility
 import config.TransferConfig
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -53,6 +54,8 @@ import protocol.peer.TransferRequest
 import protocol.peer.TransferResponse
 import protocol.peer.UploadDenied
 import protocol.peer.UploadFailed
+import protocol.peer.UserInfoRequest
+import protocol.peer.UserInfoResponse
 import protocol.server.ConnectToPeer
 import protocol.server.GetPeerAddress
 import share.SharedFile
@@ -71,6 +74,7 @@ class PeerNetwork(
     private val resolveSharedFile: suspend (String, String) -> SharedFile?,
     private val onSearchResult: (FileSearchResult) -> Unit,
     private val transferConfig: TransferConfig,
+    private val profileConfig: ProfileConfig,
     private val isBuddy: (String) -> Boolean,
     private val isPrivileged: (String) -> Boolean,
 ) {
@@ -151,6 +155,8 @@ class PeerNetwork(
     private val connectionsByUsername = ConcurrentHashMap<String, PeerConnection>()
 
     private val connectionWaiters = ConcurrentHashMap<String, CompletableDeferred<PeerConnection>>()
+
+    private val userInfoWaiters = ConcurrentHashMap<String, CompletableDeferred<UserInfoResponse>>()
 
     private val downloadsByKey = ConcurrentHashMap<String, PendingDownload>()
 
@@ -413,6 +419,36 @@ class PeerNetwork(
         }
     }
 
+    private suspend fun loadProfilePicture(): ByteArray? {
+        val path = profileConfig.picture ?: return null
+
+        return withContext(Dispatchers.IO) {
+            try {
+                if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
+                    logger.warn { "Profile picture is not a regular file: $path" }
+                    return@withContext null
+                }
+                Files.readAllBytes(path)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                logger.warn(e) { "Could not load profile picture: $path" }
+                null
+            }
+        }
+    }
+
+    private suspend fun createUserInfoResponse(): UserInfoResponse {
+        return UserInfoResponse(
+            description = profileConfig.description,
+            picture = loadProfilePicture(),
+            uploadSlots =
+                transferConfig.maxUploadSlots.coerceAtMost(Int.MAX_VALUE.toUInt()).toInt(),
+            queuedUploads = queuedUploadCount.get().coerceAtLeast(0),
+            slotAvailable = uploadSlots.availablePermits > 0,
+        )
+    }
+
     private suspend fun onTransferResponse(
         connection: PeerConnection,
         response: TransferResponse,
@@ -574,6 +610,37 @@ class PeerNetwork(
         } finally {
             pendingPeerByToken.remove(token, pending)
             connectionWaiters.remove(key, deferred)
+        }
+    }
+
+    suspend fun requestUserInfo(peer: String): UserInfoResponse {
+        require(peer.isNotBlank())
+
+        if (peer.equals(username, ignoreCase = true)) return createUserInfoResponse()
+
+        val key = peer.lowercase(Locale.ROOT)
+        val pending = CompletableDeferred<UserInfoResponse>()
+
+        val existing = userInfoWaiters.putIfAbsent(key, pending)
+
+        if (existing != null) {
+            return withTimeout(30000L.milliseconds) { existing.await() }
+        }
+
+        try {
+            val connection = getOrConnectPeer(peer)
+
+            connection.send(UserInfoRequest)
+
+            return withTimeout(30000L.milliseconds) { pending.await() }
+        } catch (e: CancellationException) {
+            pending.completeExceptionally(e)
+            throw e
+        } catch (e: Exception) {
+            pending.completeExceptionally(e)
+            throw e
+        } finally {
+            userInfoWaiters.remove(key, pending)
         }
     }
 
@@ -899,7 +966,7 @@ class PeerNetwork(
     private fun startReadLoop(connection: PeerConnection) {
         if (!activeConnections.add(connection)) return
 
-        val key = connection.username.lowercase()
+        val key = connection.username.lowercase(Locale.ROOT)
         connectionsByUsername[key] = connection
         connectionWaiters[key]?.complete(connection)
 
@@ -908,6 +975,8 @@ class PeerNetwork(
                 connection.readLoop { message ->
                     when (message) {
                         is FileSearchResult -> onSearchResult(message)
+                        is UserInfoRequest -> connection.send(createUserInfoResponse())
+                        is UserInfoResponse -> userInfoWaiters[key]?.complete(message)
                         is QueueUpload -> onQueueUpload(connection, message)
                         is TransferResponse -> onTransferResponse(connection, message)
                         is TransferRequest -> onTransferRequest(connection, message)
@@ -931,7 +1000,11 @@ class PeerNetwork(
                 logger.debug(e) { "Peer connection to ${connection.username} ended" }
             } finally {
                 activeConnections.remove(connection)
-                connectionsByUsername.remove(connection.username.lowercase(), connection)
+                if (connectionsByUsername.remove(key, connection)) {
+                    userInfoWaiters[key]?.completeExceptionally(
+                        IOException("Peer connection to ${connection.username} closed"),
+                    )
+                }
                 connection.close()
             }
         }
@@ -1100,6 +1173,8 @@ class PeerNetwork(
     fun close() {
         activeConnections.toList().forEach { it.close() }
         activeConnections.clear()
+        userInfoWaiters.values.forEach { it.cancel() }
+        userInfoWaiters.clear()
         pendingByToken.clear()
         pendingByUsername.clear()
         connectionsByUsername.clear()
