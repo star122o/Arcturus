@@ -66,6 +66,9 @@ private constructor(
     private val _peerProfiles = MutableStateFlow(emptyMap<String, UserInfoResponse>())
     val peerProfiles: StateFlow<Map<String, UserInfoResponse>> = _peerProfiles.asStateFlow()
 
+    private val _userStats = MutableStateFlow(emptyMap<String, GetUserStats.Response>())
+    val userStats: StateFlow<Map<String, GetUserStats.Response>> = _userStats.asStateFlow()
+
     private val _buddies =
         MutableStateFlow(
             initialBuddies
@@ -332,9 +335,14 @@ private constructor(
     }
 
     private fun handleUserStatsUpdate(message: GetUserStats.Response) {
-        val key = message.username.lowercase()
+        val key = message.username.lowercase(Locale.ROOT)
+        _userStats.update { current ->
+            current + (key to message)
+        }
+
         _watchedUsers.update { current ->
             val existing = current[key] ?: return@update current
+
             current +
                 (key to
                     existing.copy(
@@ -449,6 +457,14 @@ private constructor(
 
         _peerProfiles.update { current ->
             current + (username.lowercase(Locale.ROOT) to response)
+        }
+
+        try {
+            refreshUserStats(username)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logger.debug(e) { "Couldn't request upload statistics for $username" }
         }
 
         return response

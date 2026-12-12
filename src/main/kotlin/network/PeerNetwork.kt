@@ -58,6 +58,7 @@ import protocol.peer.UserInfoRequest
 import protocol.peer.UserInfoResponse
 import protocol.server.ConnectToPeer
 import protocol.server.GetPeerAddress
+import protocol.server.SendUploadSpeed
 import share.SharedFile
 
 private val logger = KotlinLogging.logger {}
@@ -705,6 +706,7 @@ class PeerNetwork(
 
     private suspend fun performUpload(pending: PendingUpload, incoming: IncomingPeer) {
         var socket: Socket? = null
+        var averageSpeed = 0u
 
         try {
 
@@ -722,6 +724,9 @@ class PeerNetwork(
                 "invalid file offset $offset for ${pending.fileSize}-byte file"
             }
 
+            var transferredBytes = 0L
+            val transferStart = System.nanoTime()
+
             withContext(Dispatchers.IO) {
                 Files.newInputStream(pending.file.localPath).use { source ->
                     source.skipNBytes(offset)
@@ -733,13 +738,36 @@ class PeerNetwork(
                         limiter = uploadLimiter,
                         onBytesCopied = { amount ->
                             uploadedBytesSinceSample.addAndGet(amount.toLong())
+                            transferredBytes += amount.toLong()
                         },
                     )
                 }
             }
 
+            val elapsed = (System.nanoTime() - transferStart).coerceAtLeast(1L)
+
+            averageSpeed =
+                if (transferredBytes > 0L) {
+                    (transferredBytes.toDouble() * 1000 * 1000 * 1000 / elapsed)
+                        .toLong()
+                        .coerceIn(1L, UInt.MAX_VALUE.toLong())
+                        .toUInt()
+                } else 0u
+
             withContext(Dispatchers.IO) {
                 while (input.read() != -1) {}
+            }
+
+            if (averageSpeed > 0u) {
+                try {
+                    sendServerMessage(SendUploadSpeed(averageSpeed))
+
+                    logger.debug { "Reported average speed of $averageSpeed B/s to server" }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    logger.warn(e) { "Could not report upload speed to server" }
+                }
             }
 
             pending.completed.complete(Unit)
