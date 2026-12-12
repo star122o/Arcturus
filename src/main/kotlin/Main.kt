@@ -38,6 +38,19 @@ fun main() = runBlocking {
                     current.copy(user = current.user.copy(buddies = buddies))
                 }
             },
+            initialLikedInterests = config.profile.likedInterests,
+            initialHatedInterests = config.profile.hatedInterests,
+            persistInterests = { liked, hated ->
+                configManager.update { current ->
+                    current.copy(
+                        profile =
+                            current.profile.copy(
+                                likedInterests = liked,
+                                hatedInterests = hated,
+                            ),
+                    )
+                }
+            },
             parentScope = this,
         )
 

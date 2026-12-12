@@ -55,6 +55,9 @@ private constructor(
     private val persistBuddies: (Set<String>) -> Unit,
     private val transferConfig: TransferConfig,
     private val networkConfig: NetworkConfig,
+    initialLikedInterests: Set<String>,
+    initialHatedInterests: Set<String>,
+    private val persistInterests: (Set<String>, Set<String>) -> Unit,
     private val scope: CoroutineScope,
 ) {
     private val _privilegesRemaining = MutableStateFlow(0)
@@ -68,6 +71,21 @@ private constructor(
 
     private val _userStats = MutableStateFlow(emptyMap<String, GetUserStats.Response>())
     val userStats: StateFlow<Map<String, GetUserStats.Response>> = _userStats.asStateFlow()
+
+    private val interestsMutex = Mutex()
+
+    private val _likedInterests = MutableStateFlow(normalizeInterestItems(initialLikedInterests))
+    val likedInterests: StateFlow<Set<String>> = _likedInterests.asStateFlow()
+
+    private val _hatedInterests = MutableStateFlow(normalizeInterestItems(initialHatedInterests))
+    val hatedInterests: StateFlow<Set<String>> = _hatedInterests.asStateFlow()
+
+    private val _userInterests = MutableStateFlow(emptyMap<String, UserInterests>())
+    val userInterests: StateFlow<Map<String, UserInterests>> = _userInterests.asStateFlow()
+
+    private val userInterestsWaiters =
+        ConcurrentHashMap<String, CompletableDeferred<UserInterestsResponse>>()
+    private val userInterestsLocks = ConcurrentHashMap<String, Mutex>()
 
     private val _buddies =
         MutableStateFlow(
@@ -209,6 +227,10 @@ private constructor(
         }
     }
 
+    private fun normalizeInterestItems(items: Set<String>): Set<String> {
+        return items.map(String::trim).filter(String::isNotEmpty).toSet()
+    }
+
     private fun startSearchRequestCollector() {
         scope.launch {
             distributedNetwork.searchRequests.collect { request ->
@@ -274,9 +296,29 @@ private constructor(
                     is ConnectToPeer.Response -> {
                         peerNetwork.onConnectToPeer(message)
                     }
+
+                    is UserInterestsResponse -> {
+                        handleUserInterestsResponse(message)
+                    }
                 }
             }
         }
+    }
+
+    private fun handleUserInterestsResponse(message: UserInterestsResponse) {
+        val key = message.interests.username.lowercase(Locale.ROOT)
+
+        _userInterests.update { current ->
+            current +
+                (key to
+                    UserInterests(
+                        username = message.interests.username,
+                        liked = message.interests.liked,
+                        hated = message.interests.hated,
+                    ))
+        }
+
+        userInterestsWaiters[key]?.complete(message)
     }
 
     private fun handleAddUserResponse(message: AddUser.Response) {
@@ -526,6 +568,128 @@ private constructor(
         }
     }
 
+    suspend fun getUserInterests(username: String): UserInterests {
+        val target = username.trim()
+        require(target.isNotEmpty()) { "Username cannot be empty" }
+
+        val key = target.lowercase(Locale.ROOT)
+        val lock = userInterestsLocks.computeIfAbsent(key) { Mutex() }
+
+        return lock.withLock {
+            val deferred = CompletableDeferred<UserInterestsResponse>()
+            userInterestsWaiters[key] = deferred
+
+            try {
+                client.send(GetUserInterests(target))
+
+                val response =
+                    withTimeout(15000L.milliseconds) {
+                        deferred.await()
+                    }
+
+                UserInterests(
+                    username = response.interests.username,
+                    liked = response.interests.liked,
+                    hated = response.interests.hated,
+                )
+            } finally {
+                userInterestsWaiters.remove(key, deferred)
+            }
+        }
+    }
+
+    private suspend fun synchroniseConfiguredInterests() {
+        val remote = getUserInterests(username)
+
+        interestsMutex.withLock {
+            val localLiked = _likedInterests.value
+            val localHated = _hatedInterests.value
+
+            val remoteLiked = remote.liked.toSet()
+            val remoteHated = remote.hated.toSet()
+
+            for (item in remoteLiked) {
+                if (item !in localLiked) {
+                    client.send(RemoveThingLike(item))
+                }
+            }
+
+            for (item in localLiked) {
+                if (item !in remoteLiked) {
+                    client.send(AddThingLike(item))
+                }
+            }
+
+            for (item in remoteHated) {
+                if (item !in localHated) {
+                    client.send(RemoveThingHate(item))
+                }
+            }
+
+            for (item in localHated) {
+                if (item !in remoteHated) {
+                    client.send(AddThingHate(item))
+                }
+            }
+        }
+    }
+
+    private suspend fun updateLikedInterest(item: String, add: Boolean) {
+        val value = item.trim()
+
+        require(value.isNotEmpty()) { "Interest cannot be empty" }
+
+        interestsMutex.withLock {
+            val current = _likedInterests.value
+            val updated = if (add) current + value else current - value
+
+            if (updated != current) {
+                persistInterests(updated, _hatedInterests.value)
+                _likedInterests.value = updated
+            }
+
+            client.send(
+                if (add) AddThingLike(value) else RemoveThingLike(value),
+            )
+        }
+    }
+
+    private suspend fun updateHatedInterest(item: String, add: Boolean) {
+        val value = item.trim()
+
+        require(value.isNotEmpty()) { "Interest cannot be empty" }
+
+        interestsMutex.withLock {
+            val current = _hatedInterests.value
+            val updated = if (add) current + value else current - value
+
+            if (updated != current) {
+                persistInterests(_likedInterests.value, updated)
+                _hatedInterests.value = updated
+            }
+
+            client.send(
+                if (add) AddThingHate(value) else RemoveThingHate(value),
+            )
+        }
+    }
+
+    suspend fun like(item: String) {
+        updateLikedInterest(item, add = true)
+    }
+
+    suspend fun unlike(item: String) {
+        updateLikedInterest(item, add = false)
+    }
+
+    suspend fun dislike(item: String) {
+        updateHatedInterest(item, add = true)
+    }
+
+    suspend fun undislike(item: String) {
+        updateHatedInterest(item, add = false)
+    }
+
     private data class RawServerMessage(
         override val code: Int,
         private val payload: ByteArray,
@@ -558,6 +722,9 @@ private constructor(
             initialBuddies: Set<String> = emptySet(),
             persistBuddies: (Set<String>) -> Unit = {},
             networkConfig: NetworkConfig = NetworkConfig(),
+            initialLikedInterests: Set<String> = emptySet(),
+            initialHatedInterests: Set<String> = emptySet(),
+            persistInterests: (Set<String>, Set<String>) -> Unit = { _, _ -> },
             bindHost: String = "0.0.0.0",
         ): ServerSession {
             return when (val response = client.login(username, password)) {
@@ -580,6 +747,9 @@ private constructor(
                                 transferConfig = transferConfig,
                                 profileConfig = profileConfig,
                                 networkConfig = networkConfig,
+                                initialLikedInterests = initialLikedInterests,
+                                initialHatedInterests = initialHatedInterests,
+                                persistInterests = persistInterests,
                                 scope = sessionScope,
                             )
                         } catch (e: Exception) {
@@ -591,6 +761,16 @@ private constructor(
                         session.setListenPort(session.listenPort)
                         session.setStatus(OnlineStatus.ONLINE)
                         session.checkPrivileges()
+                        try {
+                            session.synchroniseConfiguredInterests()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            logger.warn(e) {
+                                "Could not synchronise configured interests with the server"
+                            }
+                        }
+
                         session.distributedNetwork.start()
                     } catch (e: Exception) {
                         session.close()

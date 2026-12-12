@@ -58,6 +58,8 @@ data class UserConfig(
 data class ProfileConfig(
     val description: String = "",
     val picture: Path? = null,
+    val likedInterests: Set<String> = emptySet(),
+    val hatedInterests: Set<String> = emptySet(),
 )
 
 enum class ShareVisibility {

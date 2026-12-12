@@ -24,7 +24,7 @@ data class UserInterests(
 
 // 51, 52, 117, 118
 
-data class AddLikeThing(val item: String) : OutgoingMessage {
+data class AddThingLike(val item: String) : OutgoingMessage {
     override val code: Int
         get() = 51
 
