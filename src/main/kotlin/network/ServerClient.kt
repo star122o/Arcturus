@@ -45,9 +45,15 @@ import protocol.server.FileSearch
 import protocol.server.GetPeerAddress
 import protocol.server.GetUserStats
 import protocol.server.GetUserStatus
+import protocol.server.GlobalRecommendations
+import protocol.server.ItemRecommendations
+import protocol.server.ItemSimilarUsers
 import protocol.server.LoginRequest
 import protocol.server.LoginResponse
 import protocol.server.PossibleParents
+import protocol.server.Recommendations
+import protocol.server.SimilarUsers
+import protocol.server.UserInterestsResponse
 
 private val logger = KotlinLogging.logger {}
 
@@ -83,6 +89,12 @@ class ServerClient(
             FileSearch.Decoder,
             GetPeerAddress.Decoder,
             ConnectToPeer.Decoder,
+            Recommendations.Decoder,
+            GlobalRecommendations.Decoder,
+            UserInterestsResponse.Decoder,
+            SimilarUsers.Decoder,
+            ItemRecommendations.Decoder,
+            ItemSimilarUsers.Decoder,
             codeWidth = CodeWidth.INT,
         ),
     private val connectTimeout: Int = 10_000,
