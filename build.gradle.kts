@@ -33,6 +33,34 @@ spotless {
     }
 }
 
+val buildWeb = tasks.register<Exec>("buildWeb") {
+    description = "Build the WebUI"
+    workingDir = layout.projectDirectory.dir("web").asFile
+    commandLine("bun", "run", "build")
+
+    inputs.dir("web/src")
+    inputs.file("web/package.json")
+    inputs.file("web/bun.lock").optional()
+    inputs.file("web/index.html")
+    outputs.dir("web/dist")
+}
+
+val syncWebResources = tasks.register<Sync>("syncWebUiResources") {
+    dependsOn(buildWeb)
+    from(layout.projectDirectory.dir("web/dist"))
+    into(layout.buildDirectory.dir("generated-web-resources/web"))
+}
+
+val generatedWebResources = layout.buildDirectory.dir("generated-web-resources")
+
+sourceSets.main {
+    resources.srcDir(generatedWebResources)
+}
+
+tasks.named<ProcessResources>("processResources") {
+    dependsOn(syncWebResources)
+}
+
 tasks.shadowJar {
     manifest {
         attributes["Main-Class"] = "MainKt"

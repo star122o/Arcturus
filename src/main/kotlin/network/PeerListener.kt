@@ -161,6 +161,7 @@ class PeerListener(
                             )
                     Handshake.Direct(message.username, type, message.token)
                 }
+
                 else -> throw IOException("Unexpected first message received: $message")
             }
 

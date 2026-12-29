@@ -1,10 +1,6 @@
 package protocol.server
 
-import protocol.ByteReader
-import protocol.ByteWriter
-import protocol.Message
-import protocol.MessageDecoder
-import protocol.OutgoingMessage
+import protocol.*
 
 private const val CODE = 3
 

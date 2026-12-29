@@ -1,10 +1,6 @@
 package protocol.peer
 
-import protocol.ByteReader
-import protocol.ByteWriter
-import protocol.CodeWidth
-import protocol.MessageDecoder
-import protocol.OutgoingMessage
+import protocol.*
 
 private const val USER_INFO_REQUEST_CODE = 15
 private const val USER_INFO_RESPONSE_CODE = 16
@@ -129,6 +125,7 @@ data class UserInfoResponse(
                                 "Invalid upload permission: $it"
                             }
                         }
+
                     else ->
                         throw IllegalArgumentException("Unexpected trailing UserInfoResponse data")
                 }

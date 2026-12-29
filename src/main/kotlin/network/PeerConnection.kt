@@ -12,16 +12,7 @@ import protocol.CodeWidth
 import protocol.Message
 import protocol.MessageRegistry
 import protocol.OutgoingMessage
-import protocol.peer.FileSearchResult
-import protocol.peer.QueueUpload
-import protocol.peer.SharedFileListRequest
-import protocol.peer.SharedFileListResponse
-import protocol.peer.TransferRequest
-import protocol.peer.TransferResponse
-import protocol.peer.UploadDenied
-import protocol.peer.UploadFailed
-import protocol.peer.UserInfoRequest
-import protocol.peer.UserInfoResponse
+import protocol.peer.*
 
 class PeerConnection(
     val socket: Socket,
