@@ -32,7 +32,7 @@ class ShareIndex(private val config: ShareConfig) {
         get() = indexedStats
 
     private val excludedMatchers: List<PathMatcher> =
-        config.excludedPatterns.mapNotNull { pattern ->
+        config.excludedPatterns.map { pattern ->
             val qualified =
                 when {
                     pattern.startsWith("glob:") -> pattern
@@ -40,7 +40,11 @@ class ShareIndex(private val config: ShareConfig) {
                     else -> "glob:$pattern"
                 }
 
-            runCatching { FileSystems.getDefault().getPathMatcher(qualified) }.getOrNull()
+            try {
+                FileSystems.getDefault().getPathMatcher(qualified)
+            } catch (e: Exception) {
+                throw IllegalArgumentException("Invalid share exclusion pattern '$pattern'", e)
+            }
         }
 
     suspend fun sharedFileList(
@@ -242,11 +246,9 @@ class ShareIndex(private val config: ShareConfig) {
         return files
             .mapNotNull { file ->
                 val separator = file.virtualPath.lastIndexOf('\\')
-                if (separator < 0) return@mapNotNull null
-
-                val folder = file.virtualPath.substring(0, separator)
-                val name = file.virtualPath.substring(separator + 1)
-
+                val folder = if (separator < 0) "" else file.virtualPath.substring(0, separator)
+                val name = if (separator < 0) "" else file.virtualPath.substring(separator + 1)
+                if (name.isEmpty()) return@mapNotNull null
                 folder to
                     SharedFileListResponse.FileEntry(
                         name,

@@ -12,8 +12,9 @@ import protocol.ByteReader
 import protocol.OutgoingMessage
 
 private const val MAX_FRAME_SIZE = 64 * 1024 * 1024 // 64 mb
+const val MAX_HANDSHAKE_FRAME_SIZE = 4 * 1024 // 4 kb, preventing possible dos attacks
 
-suspend fun InputStream.readFrame(): ByteArray? =
+suspend fun InputStream.readFrame(maxFrameSize: Int = MAX_FRAME_SIZE): ByteArray? =
     withContext(Dispatchers.IO) {
         val bytesLen = readNBytes(4)
 
@@ -27,9 +28,8 @@ suspend fun InputStream.readFrame(): ByteArray? =
 
         val length = ByteReader(bytesLen).readInt()
 
-        if (length !in 0..MAX_FRAME_SIZE)
+        if (length !in 1..maxFrameSize)
             throw IOException("Invalid frame length: $length bytes (max allowed: $MAX_FRAME_SIZE)")
-        if (length == 0) throw IOException("Invalid frame length: Zero-length frame")
         val payload = readNBytes(length)
         if (payload.size < length) {
             throw EOFException(

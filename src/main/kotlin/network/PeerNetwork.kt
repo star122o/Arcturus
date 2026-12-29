@@ -63,10 +63,13 @@ import share.SharedFile
 
 private val logger = KotlinLogging.logger {}
 
-private const val MAX_PROFILE_PICTURE_SIZE = 128L * 1024 * 1024 // 16 mb
+private const val MAX_PROFILE_PICTURE_SIZE = 16L * 1024 * 1024 // 16 mb
 
 private const val CONNECT_TIMEOUT = 10000
 private const val PENDING_RESPONSE_TIMEOUT = 30000L
+
+private const val MAX_GLOBAL_UPLOAD_QUEUE = 500
+private const val MAX_PER_USER_UPLOAD_QUEUE = 20
 
 class PeerNetwork(
     private val username: String,
@@ -406,16 +409,33 @@ class PeerNetwork(
                     (if (transferConfig.prioritisePrivileged && isPrivileged(connection.username)) 1
                     else 0)
 
-            uploadQueueMutex.withLock {
-                uploadQueue.add(
-                    QueuedUpload(
-                        priority = priority,
-                        sequence = uploadSequence.getAndIncrement(),
-                        connection = connection,
-                        request = request,
-                    ),
-                )
-                queuedUploadCount.incrementAndGet()
+            val accepted = uploadQueueMutex.withLock {
+                val userCount = uploadQueue.count {
+                    it.connection.username.equals(connection.username, ignoreCase = true)
+                }
+
+                if (
+                    uploadQueue.size >= MAX_GLOBAL_UPLOAD_QUEUE ||
+                        userCount >= MAX_PER_USER_UPLOAD_QUEUE
+                ) {
+                    false
+                } else {
+                    uploadQueue.add(
+                        QueuedUpload(
+                            priority = priority,
+                            sequence = uploadSequence.getAndIncrement(),
+                            connection = connection,
+                            request = request,
+                        ),
+                    )
+                    queuedUploadCount.incrementAndGet()
+                    true
+                }
+            }
+
+            if (!accepted) {
+                connection.send(UploadDenied(request.filename, "Upload queue is full"))
+                return@launch
             }
 
             uploadQueueWakeup.trySend(Unit)
@@ -434,7 +454,7 @@ class PeerNetwork(
 
                 val size = Files.size(path)
 
-                if (size in 1..MAX_PROFILE_PICTURE_SIZE) {
+                if (size !in 1..MAX_PROFILE_PICTURE_SIZE) {
                     logger.warn {
                         "Profile picture exceeds the maximum support image size limit or is empty: $path"
                     }
@@ -774,7 +794,7 @@ class PeerNetwork(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            logger.debug(e) { "F transfer to ${pending.peer.username} failed" }
+            logger.debug(e) { "File transfer to ${pending.peer.username} failed" }
             runCatching { pending.peer.send(UploadFailed(pending.file.virtualPath)) }
                 .onFailure {
                     if (it is kotlinx.coroutines.CancellationException) {
@@ -814,7 +834,7 @@ class PeerNetwork(
                             handshake.username,
                         )
 
-                        startReadLoop(connection)
+                        startReadLoop(connection, allowReplace = false)
                     }
 
                     PeerConnectionType.FILE -> {
@@ -903,7 +923,7 @@ class PeerNetwork(
                     }
 
                 pending =
-                    downloadsByTransferToken[transferToken]
+                    downloadsByTransferToken.remove(transferToken)
                         ?: throw IllegalStateException(
                             "Unexpected incoming file transfer token $transferToken",
                         )
@@ -1003,12 +1023,28 @@ class PeerNetwork(
         pending.completed.completeExceptionally(cause)
     }
 
-    private fun startReadLoop(connection: PeerConnection) {
+    private fun startReadLoop(
+        connection: PeerConnection,
+        allowReplace: Boolean = true,
+    ) {
         if (!activeConnections.add(connection)) return
 
         val key = connection.username.lowercase(Locale.ROOT)
-        connectionsByUsername[key] = connection
-        connectionWaiters[key]?.complete(connection)
+        val registered =
+            if (allowReplace) {
+                connectionsByUsername[key] = connection
+                connectionWaiters[key]?.complete(connection)
+                true
+            } else {
+                val prev = connectionsByUsername.putIfAbsent(key, connection)
+                if (prev == null || prev.isClosed) {
+                    connectionsByUsername[key] = connection
+                    connectionWaiters[key]?.complete(connection)
+                    true
+                } else {
+                    false
+                }
+            }
 
         scope.launch {
             try {

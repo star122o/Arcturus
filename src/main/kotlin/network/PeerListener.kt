@@ -4,10 +4,12 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
@@ -55,6 +57,11 @@ class PeerListener(
     val boundPort: Int
         get() = checkNotNull(serverSocket) { "Listener has not been started" }.localPort
 
+    private val maxConcurrentHandshakes = 64
+    private val maxHandshakesPerIp = 4
+    private val peerReadTimeout = 5 * 60 * 1000 // 5 mins
+    private val handshakesByIp = ConcurrentHashMap<InetAddress, AtomicInteger>()
+
     @Synchronized
     fun start() {
         check(serverSocket == null) { "Server socket is already started" }
@@ -101,8 +108,28 @@ class PeerListener(
                     logger.error(e) { "Failed to accept connection." }
                     continue
                 }
+
+            val remoteIp = socket.inetAddress
+            val perIpCount = handshakesByIp.computeIfAbsent(remoteIp) { AtomicInteger(0) }
+            if (
+                handshakingSockets.size >= maxConcurrentHandshakes ||
+                    perIpCount.incrementAndGet() > maxHandshakesPerIp
+            ) {
+                perIpCount.decrementAndGet()
+                runCatching { socket.close() }
+                continue
+            }
+
             handshakingSockets.add(socket)
-            scope.launch { handleSocket(socket) }
+            scope.launch {
+                try {
+                    handleSocket(socket)
+                } finally {
+                    if (perIpCount.decrementAndGet() <= 0) {
+                        handshakesByIp.remove(remoteIp, perIpCount)
+                    }
+                }
+            }
         }
     }
 
@@ -142,7 +169,9 @@ class PeerListener(
             withContext(Dispatchers.IO) {
                 socket.getOutputStream()
             }
-        val frame = input.readFrame() ?: throw IOException("Peer closed before handshake")
+        val frame =
+            input.readFrame(maxFrameRate = MAX_HANDSHAKE_FRAME_SIZE)
+                ?: throw IOException("Peer closed before handshake")
         val message =
             try {
                 peerHandshakeRegistry.dispatch(frame)
@@ -165,7 +194,7 @@ class PeerListener(
                 else -> throw IOException("Unexpected first message received: $message")
             }
 
-        socket.soTimeout = 0
+        socket.soTimeout = peerReadTimeout
         return IncomingPeer(socket, input, output, handshake)
     }
 }

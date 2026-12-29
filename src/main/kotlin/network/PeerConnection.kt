@@ -4,7 +4,9 @@ import java.io.Closeable
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.Socket
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Mutex
@@ -13,6 +15,9 @@ import protocol.Message
 import protocol.MessageRegistry
 import protocol.OutgoingMessage
 import protocol.peer.*
+
+private val lastSharedFileListReply = AtomicLong(0L)
+private val sharedFileListCooldown = TimeUnit.SECONDS.toNanos(60)
 
 class PeerConnection(
     val socket: Socket,
@@ -55,7 +60,17 @@ class PeerConnection(
             val frame = input.readFrame() ?: return
 
             when (val message = registry.dispatch(frame)) {
-                SharedFileListRequest -> send(onSharedFileListRequest(username))
+                SharedFileListRequest -> {
+                    val now = System.nanoTime()
+                    val previous = lastSharedFileListReply.get()
+                    if (
+                        now - previous >= sharedFileListCooldown &&
+                            lastSharedFileListReply.compareAndSet(previous, now)
+                    ) {
+                        send(onSharedFileListRequest(username))
+                    }
+                    send(onSharedFileListRequest(username))
+                }
                 else -> onMessage(message)
             }
         }

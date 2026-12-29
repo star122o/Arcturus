@@ -17,7 +17,7 @@ repositories {
 dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.12.0")
-    implementation("ch.qos.logback:logback-classic:1.6.8")
+    implementation("ch.qos.logback:logback-classic:1.6. 8")
     implementation("io.github.oshai:kotlin-logging-jvm:8.0.7")
     implementation("org.jupnp:org.jupnp:3.0.6")
     implementation("org.jupnp:org.jupnp.support:3.0.6")
@@ -35,19 +35,19 @@ spotless {
 
 val buildWeb = tasks.register<Exec>("buildWeb") {
     description = "Build the WebUI"
-    workingDir = layout.projectDirectory.dir("web").asFile
+    workingDir = layout.projectDirectory.dir("src/web").asFile
     commandLine("bun", "run", "build")
 
-    inputs.dir("web/src")
-    inputs.file("web/package.json")
-    inputs.file("web/bun.lock").optional()
-    inputs.file("web/index.html")
-    outputs.dir("web/dist")
+    inputs.dir("src/web/src")
+    inputs.file("src/web/package.json")
+    inputs.file("src/web/bun.lock").optional()
+    inputs.file("src/web/index.html")
+    outputs.dir("src/web/dist")
 }
 
 val syncWebResources = tasks.register<Sync>("syncWebUiResources") {
     dependsOn(buildWeb)
-    from(layout.projectDirectory.dir("web/dist"))
+    from(layout.projectDirectory.dir("src/web/dist"))
     into(layout.buildDirectory.dir("generated-web-resources/web"))
 }
 
