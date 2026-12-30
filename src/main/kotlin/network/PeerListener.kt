@@ -170,7 +170,7 @@ class PeerListener(
                 socket.getOutputStream()
             }
         val frame =
-            input.readFrame(maxFrameRate = MAX_HANDSHAKE_FRAME_SIZE)
+            input.readFrame(maxFrameSize = MAX_HANDSHAKE_FRAME_SIZE)
                 ?: throw IOException("Peer closed before handshake")
         val message =
             try {

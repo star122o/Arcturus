@@ -17,7 +17,7 @@ repositories {
 dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.12.0")
-    implementation("ch.qos.logback:logback-classic:1.6. 8")
+    implementation("ch.qos.logback:logback-classic:1.6.8")
     implementation("io.github.oshai:kotlin-logging-jvm:8.0.7")
     implementation("org.jupnp:org.jupnp:3.0.6")
     implementation("org.jupnp:org.jupnp.support:3.0.6")
