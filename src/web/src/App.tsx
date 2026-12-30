@@ -1,7 +1,8 @@
-import { createBrowserRouter, Link, Navigate, Outlet, redirect, RouterProvider } from 'react-router'
+import { createBrowserRouter, Navigate, Outlet, redirect, RouterProvider } from 'react-router'
 
 import DashboardPage from './Dashboard.tsx'
 import LoginPage from './Login.tsx'
+import SearchPage from './Search.tsx'
 
 async function requireAuth() {
   const token = localStorage.getItem('token') // base64(username:password hash)
@@ -17,9 +18,6 @@ async function requireAuth() {
 function Layout() {
   return (
     <div>
-      <nav>
-        <Link to={'/dashboard'}>Dashboard</Link>
-      </nav>
       <main>
         <Outlet />
       </main>
@@ -35,6 +33,7 @@ const router = createBrowserRouter([
       { index: true, element: <Navigate to={'/dashboard'} replace /> },
       { path: 'login', element: <LoginPage /> },
       { path: 'dashboard', loader: requireAuth, element: <DashboardPage /> },
+      { path: 'search', loader: requireAuth, element: <SearchPage /> },
     ],
   },
 ])
